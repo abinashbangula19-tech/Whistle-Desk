@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { isPrivateOrReservedIp, isDeliverableUrl } from './ssrf';
+import {
+  isPrivateOrReservedIp,
+  isDeliverableUrl,
+  isCloudMetadataTarget,
+  getAllowedWebhookPrivateHosts,
+} from './ssrf';
 
 describe('isPrivateOrReservedIp', () => {
   it('flags loopback / private / link-local / CGNAT IPv4', () => {
@@ -150,5 +155,44 @@ describe('isDeliverableUrl private host allow-list', () => {
         allowPrivateHosts: ['127.0.0.2'],
       }),
     ).toBe(false)
+  })
+
+  it('unconditionally blocks cloud metadata endpoints even when allow-listed', async () => {
+    const metadataHosts = [
+      '169.254.169.254',
+      '169.254.170.2',
+      '169.254.12.34',
+      'fd00:ec2::254',
+      'metadata.google.internal',
+      'sub.metadata.google.internal',
+      '::ffff:169.254.169.254',
+      '2002:a9fe:a9fe::',
+      '64:ff9b::169.254.169.254',
+    ];
+
+    for (const host of metadataHosts) {
+      expect(isCloudMetadataTarget(host)).toBe(true);
+      const formatted = host.includes(':') ? `[${host}]` : host;
+      expect(
+        await isDeliverableUrl(`http://${formatted}/latest/meta-data`, {
+          allowPrivateHosts: [host],
+        }),
+      ).toBe(false);
+    }
+
+    const parsed = getAllowedWebhookPrivateHosts(
+      '127.0.0.1, localhost, n8n, 169.254.169.254, fd00:ec2::254, metadata.google.internal',
+    );
+    expect([...parsed].sort()).toEqual(['127.0.0.1', 'localhost', 'n8n']);
+    expect(
+      await isDeliverableUrl('http://127.0.0.1:5678/webhook/test', {
+        allowPrivateHosts: parsed,
+      }),
+    ).toBe(true);
+    expect(
+      await isDeliverableUrl('http://n8n:5678/webhook/test', {
+        allowPrivateHosts: parsed,
+      }),
+    ).toBe(true);
   })
 })

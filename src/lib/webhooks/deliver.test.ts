@@ -9,6 +9,7 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
 // Control the SSRF guard per-test.
 vi.mock('@/lib/webhooks/ssrf', () => ({
   isDeliverableUrl: vi.fn(async () => true),
+  getAllowedWebhookPrivateHosts: vi.fn(() => new Set()),
 }));
 
 import { dispatchWebhookEvent, MAX_CONSECUTIVE_FAILURES } from './deliver';

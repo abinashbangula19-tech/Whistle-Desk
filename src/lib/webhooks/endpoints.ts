@@ -7,6 +7,10 @@
 // ============================================================
 
 import { randomBytes } from 'node:crypto';
+import {
+  getAllowedWebhookPrivateHosts,
+  isCloudMetadataTarget,
+} from '@/lib/webhooks/ssrf';
 
 /** Secret prefix — self-identifying, like `wacrm_live_` for keys. */
 export const WEBHOOK_SECRET_PREFIX = 'whsec_';
@@ -69,7 +73,16 @@ export function checkWebhookUrl(input: unknown): WebhookUrlCheck {
   } catch {
     return invalid;
   }
-  if (u.protocol !== 'https:') return invalid;
+  const host = u.hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
+  if (!host || isCloudMetadataTarget(host)) return invalid;
+
+  const isAllowedPrivateHttp =
+    u.protocol === 'http:' && getAllowedWebhookPrivateHosts().has(host);
+  if (u.protocol !== 'https:' && !isAllowedPrivateHttp) return invalid;
   if (u.username || u.password) {
     return {
       ok: false,

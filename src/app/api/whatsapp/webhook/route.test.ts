@@ -15,7 +15,12 @@ const h = vi.hoisted(() => ({
     firstInboundClaims: 0,
     /** Row `lookupInternalIdByMetaId` resolves for a `context.id`. */
     replyContextParent: null as { id: string } | null,
-    conversation: { id: 'conv-1', unread_count: 0, account_id: 'acc-1' },
+    conversation: {
+      id: 'conv-1',
+      unread_count: 0,
+      account_id: 'acc-1',
+      ai_autoreply_disabled: false,
+    } as Record<string, unknown>,
     upsertCalls: [] as { row: Record<string, unknown>; options: unknown }[],
     rpcCalls: [] as { name: string; args: Record<string, unknown> }[],
     afterCallbacks: [] as (() => Promise<void> | void)[],
@@ -362,7 +367,12 @@ beforeEach(() => {
   h.state.firstInboundUnclaimed = true
   h.state.firstInboundClaims = 0
   h.state.replyContextParent = null
-  h.state.conversation = { id: 'conv-1', unread_count: 0, account_id: 'acc-1' }
+  h.state.conversation = {
+    id: 'conv-1',
+    unread_count: 0,
+    account_id: 'acc-1',
+    ai_autoreply_disabled: false,
+  }
   h.state.upsertCalls = []
   h.state.rpcCalls = []
   h.state.afterCallbacks = []
@@ -435,6 +445,46 @@ describe('inbound webhook: idempotent insert (#367)', () => {
     expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
     expect(h.runAutomationsForTrigger).not.toHaveBeenCalled()
     expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
+  })
+
+  it('stamps ai_dispatch_status=pending and emits it on message.received when AI is active', async () => {
+    h.state.conversation.ai_autoreply_disabled = false
+
+    await runWebhook()
+
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      ai_dispatch_status: 'pending',
+    })
+    expect(h.dispatchWebhookEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      'acc-1',
+      'message.received',
+      expect.objectContaining({
+        conversation_id: 'conv-1',
+        whatsapp_message_id: TEXT_MESSAGE.id,
+        ai_autoreply_disabled: false,
+        ai_dispatch_status: 'pending',
+      }),
+    )
+  })
+
+  it('stamps ai_dispatch_status=skipped and emits it on message.received when AI is paused', async () => {
+    h.state.conversation.ai_autoreply_disabled = true
+
+    await runWebhook()
+
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      ai_dispatch_status: 'skipped',
+    })
+    expect(h.dispatchWebhookEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      'acc-1',
+      'message.received',
+      expect.objectContaining({
+        ai_autoreply_disabled: true,
+        ai_dispatch_status: 'skipped',
+      }),
+    )
   })
 })
 
@@ -1195,6 +1245,46 @@ describe('status webhook: scoped to the receiving number', () => {
   it('dispatches nothing when the status was stale and moved no row', async () => {
     await runStatusWebhook(DELIVERED)
     expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
+  })
+
+  it('stamps ai_dispatch_status=pending and emits it on message.received when AI is active', async () => {
+    h.state.conversation.ai_autoreply_disabled = false
+
+    await runWebhook()
+
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      ai_dispatch_status: 'pending',
+    })
+    expect(h.dispatchWebhookEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      'acc-1',
+      'message.received',
+      expect.objectContaining({
+        conversation_id: 'conv-1',
+        whatsapp_message_id: TEXT_MESSAGE.id,
+        ai_autoreply_disabled: false,
+        ai_dispatch_status: 'pending',
+      }),
+    )
+  })
+
+  it('stamps ai_dispatch_status=skipped and emits it on message.received when AI is paused', async () => {
+    h.state.conversation.ai_autoreply_disabled = true
+
+    await runWebhook()
+
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      ai_dispatch_status: 'skipped',
+    })
+    expect(h.dispatchWebhookEvent).toHaveBeenCalledWith(
+      expect.anything(),
+      'acc-1',
+      'message.received',
+      expect.objectContaining({
+        ai_autoreply_disabled: true,
+        ai_dispatch_status: 'skipped',
+      }),
+    )
   })
 })
 

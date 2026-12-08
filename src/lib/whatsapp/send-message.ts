@@ -90,6 +90,8 @@ export interface SendMessageParams {
   interactivePayload?: InteractiveMessagePayload | null;
   replyToMessageId?: string | null;
   senderId?: string | null;
+  /** Marks outbound message as AI-generated (`sender_type: 'bot'`, `ai_generated: true`). */
+  aiGenerated?: boolean;
 }
 
 export interface SendMessageResult {
@@ -204,6 +206,7 @@ export async function sendMessageToConversation(
     templateMessageParams,
     interactivePayload,
     replyToMessageId,
+    aiGenerated,
   } = params;
 
   if (!conversationId) {
@@ -481,7 +484,7 @@ export async function sendMessageToConversation(
     .from('messages')
     .insert({
       conversation_id: conversationId,
-      sender_type: 'agent',
+      sender_type: aiGenerated ? 'bot' : 'agent',
       sender_id: senderId ?? null,
       content_type: messageType,
       content_text: persistedText,
@@ -495,6 +498,7 @@ export async function sendMessageToConversation(
       message_id: waMessageId,
       status: 'sent',
       reply_to_message_id: replyToMessageId || null,
+      ...(aiGenerated ? { ai_generated: true } : {}),
     })
     .select()
     .single();

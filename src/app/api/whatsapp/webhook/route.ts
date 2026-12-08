@@ -711,6 +711,13 @@ async function processMessage(
 
   const receivedAt = new Date(parseInt(message.timestamp) * 1000).toISOString()
 
+  // Stamp the outbox dispatch status at insert time so the 1-minute n8n
+  // sweeper picks up missed messages only when AI is active on this thread.
+  // Because the upsert uses `ignoreDuplicates: true`, Meta webhook retries
+  // never overwrite an existing 'processing' or 'done' row back to 'pending'.
+  const aiAutoreplyDisabled = Boolean(conversation.ai_autoreply_disabled)
+  const aiDispatchStatus = aiAutoreplyDisabled ? 'skipped' : 'pending'
+
   // Idempotent insert. Meta retries webhook deliveries (a slow ack, a
   // transient 5xx), and each retry replays the exact same message.id. The
   // unique index on (conversation_id, message_id) added in migration 037
@@ -749,6 +756,7 @@ async function processMessage(
         error_code: errorCode,
         error_title: errorTitle,
         error_details: errorDetails,
+        ai_dispatch_status: aiDispatchStatus,
       },
       { onConflict: 'conversation_id,message_id', ignoreDuplicates: true }
     )
@@ -939,6 +947,8 @@ async function processMessage(
     whatsapp_message_id: message.id,
     content_type: contentType,
     text: contentText,
+    ai_autoreply_disabled: aiAutoreplyDisabled,
+    ai_dispatch_status: aiDispatchStatus,
   })
 }
 

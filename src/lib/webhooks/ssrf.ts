@@ -200,14 +200,106 @@ export interface DeliverableUrlOptions {
   allowPrivateHosts?: Iterable<string>
 }
 
+function normalizeHost(host: string): string {
+  return host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+}
+
 function normalizedHostSet(hosts: Iterable<string> | undefined): Set<string> {
   const out = new Set<string>()
   if (!hosts) return out
   for (const host of hosts) {
-    const value = host.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+    const value = normalizeHost(host)
     if (value) out.add(value)
   }
   return out
+}
+
+const CLOUD_METADATA_HOSTNAMES = new Set([
+  'metadata.google.internal',
+  'metadata.goog',
+  'instance-data',
+]);
+
+function isMetadataIPv4([a, b]: number[]): boolean {
+  // Entire link-local 169.254.0.0/16 block covers AWS/GCP/Azure IMDS
+  // (169.254.169.254) and ECS task metadata (169.254.170.2).
+  return a === 169 && b === 254;
+}
+
+function isMetadataIPv6(b: number[]): boolean {
+  // AWS IPv6 IMDS fd00:ec2::254
+  if (
+    b[0] === 0xfd &&
+    b[1] === 0x00 &&
+    b[2] === 0x0e &&
+    b[3] === 0xc2 &&
+    b.slice(4, 14).every((x) => x === 0) &&
+    b[14] === 0x02 &&
+    b[15] === 0x54
+  ) {
+    return true;
+  }
+
+  const zerosThrough = (n: number) => b.slice(0, n).every((x) => x === 0);
+
+  // IPv4-mapped ::ffff:0:0/96
+  if (zerosThrough(10) && b[10] === 0xff && b[11] === 0xff) {
+    return isMetadataIPv4(b.slice(12));
+  }
+  // 6to4 2002::/16
+  if (b[0] === 0x20 && b[1] === 0x02) {
+    return isMetadataIPv4(b.slice(2, 6));
+  }
+  // NAT64 64:ff9b::/32 (covers both 64:ff9b::/96 and 64:ff9b:1::/48)
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b) {
+    return isMetadataIPv4(b.slice(12)) || isMetadataIPv4(b.slice(4, 8));
+  }
+
+  return false;
+}
+
+/**
+ * Unconditionally true for cloud metadata IPs and hostnames (AWS/GCP/Azure
+ * link-local IMDS, ECS metadata, fd00:ec2::254, metadata.google.internal,
+ * and IPv6 transition spellings embedding 169.254.0.0/16). Never overridden
+ * by `WEBHOOK_ALLOWED_PRIVATE_HOSTS` or `allowPrivateHosts`.
+ */
+export function isCloudMetadataTarget(host: string): boolean {
+  const bare = normalizeHost(host).split('%')[0];
+  if (!bare) return false;
+
+  if (
+    CLOUD_METADATA_HOSTNAMES.has(bare) ||
+    bare.endsWith('.metadata.google.internal')
+  ) {
+    return true;
+  }
+
+  const v4 = parseIPv4(bare);
+  if (v4) return isMetadataIPv4(v4);
+
+  const v6 = parseIPv6(bare);
+  if (v6) return isMetadataIPv6(v6);
+
+  return false;
+}
+
+/**
+ * Parse comma-separated private hosts from `WEBHOOK_ALLOWED_PRIVATE_HOSTS`.
+ * Cloud metadata targets are stripped unconditionally so an accidental or
+ * malicious config can never expose IMDS.
+ */
+export function getAllowedWebhookPrivateHosts(
+  envValue = process.env.WEBHOOK_ALLOWED_PRIVATE_HOSTS,
+): Set<string> {
+  const out = new Set<string>();
+  if (!envValue) return out;
+  for (const entry of envValue.split(',')) {
+    const normalized = normalizeHost(entry);
+    if (!normalized || isCloudMetadataTarget(normalized)) continue;
+    out.add(normalized);
+  }
+  return out;
 }
 
 /**
@@ -216,6 +308,7 @@ function normalizedHostSet(hosts: Iterable<string> | undefined): Set<string> {
  * by the server operator. Returns false for a malformed URL, an obvious
  * internal name (`localhost`, `*.local`, `*.internal`), a literal private
  * IP, or a hostname that resolves to any private/reserved address.
+ * Cloud metadata targets are always rejected regardless of allow-list.
  */
 export async function isDeliverableUrl(
   rawUrl: string,
@@ -228,9 +321,22 @@ export async function isDeliverableUrl(
     return false;
   }
 
-  const lower = host.toLowerCase().replace(/\.$/, '');
-  const allowPrivateHosts = normalizedHostSet(options.allowPrivateHosts)
-  if (allowPrivateHosts.has(lower)) return true
+  const lower = normalizeHost(host);
+  if (!lower || isCloudMetadataTarget(lower)) return false;
+
+  const allowPrivateHosts = normalizedHostSet(options.allowPrivateHosts);
+  if (allowPrivateHosts.has(lower)) {
+    if (isIP(host)) return true;
+    try {
+      const results = await lookup(host, { all: true });
+      if (results.some((r) => isCloudMetadataTarget(r.address))) {
+        return false;
+      }
+    } catch {
+      // Allow-listed local/docker hostnames may not resolve in isolated tests.
+    }
+    return true;
+  }
 
   if (isIP(host)) return !isPrivateOrReservedIp(host);
 

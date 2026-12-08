@@ -24,7 +24,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { buildSignatureHeader } from '@/lib/webhooks/sign';
-import { isDeliverableUrl } from '@/lib/webhooks/ssrf';
+import { getAllowedWebhookPrivateHosts, isDeliverableUrl } from '@/lib/webhooks/ssrf';
 import type { WebhookEvent } from '@/lib/webhooks/events';
 
 /** Per-endpoint HTTP timeout. Kept short — this runs in `after()`. */
@@ -91,9 +91,14 @@ async function deliverOne(
   tsSeconds: number
 ): Promise<void> {
   // SSRF guard: refuse to POST to a host that resolves to a private /
-  // loopback / link-local address. Counts as a failure so a
+  // loopback / link-local address (unless explicitly opted in via
+  // WEBHOOK_ALLOWED_PRIVATE_HOSTS). Counts as a failure so a
   // misconfigured internal URL surfaces and eventually auto-disables.
-  if (!(await isDeliverableUrl(row.url))) {
+  if (
+    !(await isDeliverableUrl(row.url, {
+      allowPrivateHosts: getAllowedWebhookPrivateHosts(),
+    }))
+  ) {
     console.warn('[webhooks] refusing non-public delivery target for', row.id);
     await recordFailure(db, row);
     return;

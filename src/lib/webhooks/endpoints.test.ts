@@ -1,10 +1,20 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
   generateWebhookSecret,
   serializeWebhookEndpoint,
   checkWebhookUrl,
   WEBHOOK_SECRET_PREFIX,
 } from './endpoints';
+
+const PREV_ALLOWED = process.env.WEBHOOK_ALLOWED_PRIVATE_HOSTS;
+
+afterEach(() => {
+  if (PREV_ALLOWED === undefined) {
+    delete process.env.WEBHOOK_ALLOWED_PRIVATE_HOSTS;
+  } else {
+    process.env.WEBHOOK_ALLOWED_PRIVATE_HOSTS = PREV_ALLOWED;
+  }
+});
 
 describe('generateWebhookSecret', () => {
   it('is prefixed and high-entropy, and unique per call', () => {
@@ -68,5 +78,23 @@ describe('checkWebhookUrl', () => {
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.message).toMatch(/username or password/);
     }
+  });
+
+  it('allows http only for hosts explicitly listed in WEBHOOK_ALLOWED_PRIVATE_HOSTS and blocks cloud metadata', () => {
+    delete process.env.WEBHOOK_ALLOWED_PRIVATE_HOSTS;
+    expect(checkWebhookUrl('http://127.0.0.1:5678/webhook/abc').ok).toBe(false);
+
+    process.env.WEBHOOK_ALLOWED_PRIVATE_HOSTS = '127.0.0.1, n8n, 169.254.169.254, metadata.google.internal';
+    expect(checkWebhookUrl('http://127.0.0.1:5678/webhook/abc')).toEqual({
+      ok: true,
+      url: 'http://127.0.0.1:5678/webhook/abc',
+    });
+    expect(checkWebhookUrl('http://n8n:5678/webhook/abc')).toEqual({
+      ok: true,
+      url: 'http://n8n:5678/webhook/abc',
+    });
+    expect(checkWebhookUrl('http://192.168.1.50:5678/webhook/abc').ok).toBe(false);
+    expect(checkWebhookUrl('http://169.254.169.254/latest/meta-data').ok).toBe(false);
+    expect(checkWebhookUrl('https://metadata.google.internal/computeMetadata/v1').ok).toBe(false);
   });
 });
