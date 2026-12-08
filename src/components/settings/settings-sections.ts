@@ -10,6 +10,7 @@ import {
   Tags,
   User,
   UsersRound,
+  Wrench,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ export const SETTINGS_SECTIONS = [
   'templates',
   'quick-replies',
   'inbox',
+  'field-service',
   'fields',
   'deals',
   'members',
@@ -58,6 +60,7 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
   templates: { id: 'templates', label: 'Templates', icon: FileText, group: 'workspace' },
   'quick-replies': { id: 'quick-replies', label: 'Quick replies', icon: Zap, group: 'workspace' },
   inbox: { id: 'inbox', label: 'Inbox', icon: Inbox, group: 'workspace' },
+  'field-service': { id: 'field-service', label: 'Field service', icon: Wrench, group: 'workspace' },
   fields: { id: 'fields', label: 'Fields & tags', icon: Tags, group: 'workspace' },
   deals: { id: 'deals', label: 'Deals & currency', icon: Coins, group: 'workspace' },
   members: { id: 'members', label: 'Team members', icon: UsersRound, group: 'workspace' },

@@ -1,0 +1,235 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({
+  getCurrentAccount: vi.fn(),
+  requireRole: vi.fn(),
+  rpc: vi.fn(),
+  state: {
+    accountRow: {
+      working_hours: {
+        timezone: 'Asia/Kolkata',
+        days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'],
+        windows: ['10:00-12:00', '12:00-14:00'],
+        max_jobs_per_window: 2,
+      },
+      service_pincodes: ['560001'],
+    } as Record<string, unknown>,
+    jobs: [] as Array<Record<string, unknown>>,
+    hydratedJob: null as Record<string, unknown> | null,
+    patchedJob: null as Record<string, unknown> | null,
+    adminUpdates: [] as Array<Record<string, unknown>>,
+    patchUpdates: [] as Array<{ payload: Record<string, unknown>; eqs: Array<[string, unknown]> }>,
+  },
+}));
+
+vi.mock('@/lib/auth/account', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/auth/account')>(
+    '@/lib/auth/account',
+  );
+  return {
+    ...actual,
+    getCurrentAccount: h.getCurrentAccount,
+    requireRole: h.requireRole,
+  };
+});
+
+vi.mock('@/lib/flows/admin-client', () => ({
+  supabaseAdmin: () => ({
+    rpc: h.rpc,
+    from: () => {
+      const chain: Record<string, unknown> = {
+        update: (p: Record<string, unknown>) => {
+          h.state.adminUpdates.push(p);
+          return chain;
+        },
+        eq: () => chain,
+        select: () => chain,
+        maybeSingle: () => Promise.resolve({ data: { id: 'job-1', ...h.state.adminUpdates[0] }, error: null }),
+      };
+      return chain;
+    },
+  }),
+}));
+
+function makeSupabase() {
+  return {
+    from(table: string) {
+      let mode: 'select' | 'update' = 'select';
+      let payload: Record<string, unknown> = {};
+      const eqs: Array<[string, unknown]> = [];
+      const chain: Record<string, unknown> = {
+        select: () => chain,
+        update: (p: Record<string, unknown>) => {
+          mode = 'update';
+          payload = p;
+          return chain;
+        },
+        eq: (col: string, val: unknown) => {
+          eqs.push([col, val]);
+          return chain;
+        },
+        gte: () => chain,
+        lt: () => chain,
+        order: () => chain,
+        maybeSingle: () => {
+          if (table === 'accounts') {
+            return Promise.resolve({ data: h.state.accountRow, error: null });
+          }
+          if (mode === 'update' && table === 'service_jobs') {
+            h.state.patchUpdates.push({ payload, eqs });
+            return Promise.resolve({ data: h.state.patchedJob, error: null });
+          }
+          if (table === 'service_jobs') {
+            return Promise.resolve({ data: h.state.hydratedJob, error: null });
+          }
+          return Promise.resolve({ data: null, error: null });
+        },
+        then: (resolve: (v: unknown) => unknown) => {
+          if (table === 'service_jobs') {
+            return resolve({ data: h.state.jobs, error: null });
+          }
+          return resolve({ data: [], error: null });
+        },
+      };
+      return chain;
+    },
+  };
+}
+
+import { GET, POST } from './route';
+import { PATCH } from './[id]/route';
+
+const JOB_ID = '55555555-5555-4555-8555-555555555555';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.state.jobs = [{ id: JOB_ID, status: 'scheduled' }];
+  h.state.hydratedJob = { id: JOB_ID, status: 'scheduled', assigned_tech_name: 'Ravi' };
+  h.state.patchedJob = { id: JOB_ID, status: 'en_route', assigned_tech_name: 'Ravi' };
+  h.state.adminUpdates = [];
+  h.state.patchUpdates = [];
+  const ctx = {
+    supabase: makeSupabase(),
+    userId: 'user-1',
+    accountId: 'acc-1',
+    role: 'agent',
+    account: { id: 'acc-1', name: 'Acme' },
+  };
+  h.getCurrentAccount.mockResolvedValue(ctx);
+  h.requireRole.mockResolvedValue(ctx);
+  h.rpc.mockResolvedValue({
+    data: { ok: true, job: { id: JOB_ID, status: 'scheduled' } },
+    error: null,
+  });
+});
+
+describe('/api/jobs and /api/jobs/[id]', () => {
+  it('GET /api/jobs returns account jobs and schedule config', async () => {
+    const res = await GET(
+      new Request('https://x.test/api/jobs?range=today&status=scheduled'),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs).toHaveLength(1);
+    expect(body.timezone).toBe('Asia/Kolkata');
+    expect(body.service_pincodes).toEqual(['560001']);
+  });
+
+  it('POST /api/jobs calls create_service_job_atomic with p_source=manual and p_require_ai_active=false', async () => {
+    const res = await POST(
+      new Request('https://x.test/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job_mode: 'dispatch',
+          window_start: '2026-12-09T04:30:00.000Z',
+          window_end: '2026-12-09T06:30:00.000Z',
+          address_text: '12 MG Road',
+          pincode: '560001',
+          assigned_tech_name: 'Ravi',
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    expect(h.rpc).toHaveBeenCalledWith(
+      'create_service_job_atomic',
+      expect.objectContaining({
+        p_account_id: 'acc-1',
+        p_source: 'manual',
+        p_require_ai_active: false,
+      }),
+    );
+    expect(h.state.adminUpdates).toEqual([{ assigned_tech_name: 'Ravi' }]);
+  });
+
+  it('POST /api/jobs returns 409 on SLOT_FULL and OUT_OF_SERVICE_AREA', async () => {
+    h.rpc.mockResolvedValueOnce({
+      data: {
+        ok: false,
+        code: 'SLOT_FULL',
+        active_count: 2,
+        max_jobs_per_window: 2,
+      },
+      error: null,
+    });
+    const fullRes = await POST(
+      new Request('https://x.test/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job_mode: 'dispatch',
+          window_start: '2026-12-09T04:30:00.000Z',
+          window_end: '2026-12-09T06:30:00.000Z',
+          address_text: '12 MG Road',
+          pincode: '560001',
+        }),
+      }),
+    );
+    expect(fullRes.status).toBe(409);
+    expect(await fullRes.json()).toEqual({
+      error: 'SLOT_FULL',
+      details: { active_count: 2, max_jobs_per_window: 2 },
+    });
+
+    h.rpc.mockResolvedValueOnce({
+      data: { ok: false, code: 'OUT_OF_SERVICE_AREA' },
+      error: null,
+    });
+    const pinRes = await POST(
+      new Request('https://x.test/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job_mode: 'dispatch',
+          window_start: '2026-12-09T04:30:00.000Z',
+          window_end: '2026-12-09T06:30:00.000Z',
+          address_text: '12 MG Road',
+          pincode: '999999',
+        }),
+      }),
+    );
+    expect(pinRes.status).toBe(409);
+    expect((await pinRes.json()).error).toBe('OUT_OF_SERVICE_AREA');
+  });
+
+  it('PATCH /api/jobs/[id] updates status/tech strictly within account_id', async () => {
+    const res = await PATCH(
+      new Request(`https://x.test/api/jobs/${JOB_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'en_route', assigned_tech_name: 'Ravi' }),
+      }),
+      { params: Promise.resolve({ id: JOB_ID }) },
+    );
+
+    expect(res.status).toBe(200);
+    expect(h.state.patchUpdates[0]).toEqual({
+      payload: { status: 'en_route', assigned_tech_name: 'Ravi' },
+      eqs: [
+        ['id', JOB_ID],
+        ['account_id', 'acc-1'],
+      ],
+    });
+  });
+});

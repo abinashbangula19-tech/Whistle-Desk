@@ -24,6 +24,7 @@
     "notifications": "알림",
     "contacts": "연락처",
     "pipelines": "파이프라인",
+    "jobs": "작업",
     "broadcasts": "브로드캐스트",
     "automations": "자동화",
     "flows": "플로우",
@@ -49,6 +50,7 @@
     "notifications": "알림",
     "contacts": "연락처",
     "pipelines": "파이프라인",
+    "jobs": "작업",
     "broadcasts": "브로드캐스트",
     "automations": "자동화",
     "settings": "설정",
@@ -1973,6 +1975,7 @@
       "fields": "필드 & 태그",
       "deals": "딜 & 통화",
       "inbox": "인박스",
+      "field-service": "현장 서비스",
       "members": "팀원",
       "api": "API 키"
     },

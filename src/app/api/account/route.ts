@@ -23,6 +23,10 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from "@/lib/rate-limit";
+import {
+  validateServicePincodes,
+  validateWorkingHours,
+} from "@/lib/field-service/schedule";
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
@@ -30,8 +34,26 @@ const t = getT("Api");
 export async function GET() {
   try {
     const ctx = await getCurrentAccount();
+    const { data, error } = await ctx.supabase
+      .from("accounts")
+      .select("service_pincodes, working_hours")
+      .eq("id", ctx.accountId)
+      .maybeSingle();
+
+    if (error) {
+      console.error("[GET /api/account] field-service fetch error:", error);
+      return NextResponse.json(
+        { error: t("account.loadFailed") },
+        { status: 500 },
+      );
+    }
+
     return NextResponse.json({
-      account: ctx.account,
+      account: {
+        ...ctx.account,
+        service_pincodes: (data?.service_pincodes as string[] | null) ?? [],
+        working_hours: data?.working_hours ?? null,
+      },
       role: ctx.role,
     });
   } catch (err) {
@@ -56,27 +78,66 @@ export async function PATCH(request: Request) {
     if (!limit.success) return rateLimitResponse(limit);
 
     const body = (await request.json().catch(() => null)) as
-      | { name?: unknown }
+      | {
+          name?: unknown;
+          service_pincodes?: unknown;
+          working_hours?: unknown;
+        }
       | null;
-    const rawName = body?.name;
 
-    if (typeof rawName !== "string") {
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
       return NextResponse.json(
-        { error: t('account.nameMustBeString') },
+        { error: t("account.nameMustBeString") },
         { status: 400 },
       );
     }
 
-    const name = rawName.trim();
-    if (name.length === 0) {
-      return NextResponse.json(
-        { error: t('account.nameEmpty') },
-        { status: 400 },
-      );
+    const update: Record<string, unknown> = {};
+
+    if ("name" in body && body.name !== undefined) {
+      const rawName = body.name;
+      if (typeof rawName !== "string") {
+        return NextResponse.json(
+          { error: t("account.nameMustBeString") },
+          { status: 400 },
+        );
+      }
+
+      const name = rawName.trim();
+      if (name.length === 0) {
+        return NextResponse.json(
+          { error: t("account.nameEmpty") },
+          { status: 400 },
+        );
+      }
+      if (name.length > MAX_NAME_LEN) {
+        return NextResponse.json(
+          { error: t("account.nameTooLong", { max: MAX_NAME_LEN }) },
+          { status: 400 },
+        );
+      }
+      update.name = name;
     }
-    if (name.length > MAX_NAME_LEN) {
+
+    if ("service_pincodes" in body && body.service_pincodes !== undefined) {
+      const pinRes = validateServicePincodes(body.service_pincodes);
+      if (!pinRes.ok) {
+        return NextResponse.json({ error: pinRes.error }, { status: 400 });
+      }
+      update.service_pincodes = pinRes.value;
+    }
+
+    if ("working_hours" in body && body.working_hours !== undefined) {
+      const whRes = validateWorkingHours(body.working_hours);
+      if (!whRes.ok) {
+        return NextResponse.json({ error: whRes.error }, { status: 400 });
+      }
+      update.working_hours = whRes.value;
+    }
+
+    if (Object.keys(update).length === 0) {
       return NextResponse.json(
-        { error: t('account.nameTooLong', { max: MAX_NAME_LEN }) },
+        { error: t("account.nameMustBeString") },
         { status: 400 },
       );
     }
@@ -86,9 +147,9 @@ export async function PATCH(request: Request) {
     // guaranteed the caller is admin+.
     const { data, error } = await ctx.supabase
       .from("accounts")
-      .update({ name })
+      .update(update)
       .eq("id", ctx.accountId)
-      .select("id, name")
+      .select("id, name, service_pincodes, working_hours")
       .single();
 
     if (error) {

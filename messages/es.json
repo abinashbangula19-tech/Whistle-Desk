@@ -24,6 +24,7 @@
     "notifications": "Notificaciones",
     "contacts": "Contactos",
     "pipelines": "Pipelines",
+    "jobs": "Trabajos",
     "broadcasts": "Difusiones",
     "automations": "Automatizaciones",
     "flows": "Flujos",
@@ -49,6 +50,7 @@
     "notifications": "Notificaciones",
     "contacts": "Contactos",
     "pipelines": "Pipelines",
+    "jobs": "Trabajos",
     "broadcasts": "Difusiones",
     "automations": "Automatizaciones",
     "settings": "Configuración",
@@ -1973,6 +1975,7 @@
       "fields": "Campos y etiquetas",
       "deals": "Negocios y moneda",
       "inbox": "Bandeja de entrada",
+      "field-service": "Servicio de campo",
       "members": "Miembros del equipo",
       "api": "Claves de API"
     },

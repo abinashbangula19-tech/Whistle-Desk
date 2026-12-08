@@ -27,6 +27,9 @@ import {
   RefreshCw,
   PanelRightOpen,
   PanelRightClose,
+  Bot,
+  Pause,
+  Play,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useLocale, useTranslations } from "next-intl";
@@ -67,6 +70,8 @@ import {
 } from "@/lib/inbox/business-reaction";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { GatedButton } from "@/components/ui/gated-button";
+import { useCan } from "@/hooks/use-can";
 import {
   confirmedSendUpdate,
   isTempMessage,
@@ -93,6 +98,10 @@ interface MessageThreadProps {
   onAssignChange: (
     conversationId: string,
     assignedAgentId: string | null,
+  ) => void;
+  onAiStatusChange?: (
+    conversationId: string,
+    patch: { ai_autoreply_disabled: boolean; ai_handoff_summary: string | null },
   ) => void;
   /**
    * On mobile, the thread is shown full-screen with the conversation list
@@ -180,6 +189,7 @@ export function MessageThread({
   onUpdateMessage,
   onStatusChange,
   onAssignChange,
+  onAiStatusChange,
   onBack,
   resyncToken = 0,
   onRefresh,
@@ -192,7 +202,50 @@ export function MessageThread({
   const tQuote = useTranslations("Inbox.replyQuote");
 
   const { user } = useAuth();
+  const canToggleAi = useCan("send-messages");
+  const tGate = useTranslations("GatedButton");
   const { getPresence, getRow, now } = usePresence();
+  const [aiPaused, setAiPaused] = useState(false);
+  const [aiHandoffSummary, setAiHandoffSummary] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  useEffect(() => {
+    setAiPaused(Boolean(conversation?.ai_autoreply_disabled));
+    setAiHandoffSummary(conversation?.ai_handoff_summary ?? null);
+  }, [
+    conversation?.id,
+    conversation?.ai_autoreply_disabled,
+    conversation?.ai_handoff_summary,
+  ]);
+  const handleToggleAi = useCallback(async () => {
+    if (!conversation || aiBusy) return;
+    const nextPaused = !aiPaused;
+    setAiBusy(true);
+    try {
+      const res = await fetch(`/api/conversations/${conversation.id}/ai-status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ai_autoreply_disabled: nextPaused }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.error ?? "Failed to update AI status");
+        return;
+      }
+      const resolvedPaused = Boolean(data.ai_autoreply_disabled);
+      const resolvedSummary = (data.ai_handoff_summary as string | null) ?? null;
+      setAiPaused(resolvedPaused);
+      setAiHandoffSummary(resolvedSummary);
+      onAiStatusChange?.(conversation.id, {
+        ai_autoreply_disabled: resolvedPaused,
+        ai_handoff_summary: resolvedSummary,
+      });
+      toast.success(resolvedPaused ? "AI paused for this conversation" : "AI resumed for this conversation");
+    } catch {
+      toast.error("Network error updating AI status");
+    } finally {
+      setAiBusy(false);
+    }
+  }, [conversation, aiBusy, aiPaused, onAiStatusChange]);
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
@@ -1189,6 +1242,54 @@ export function MessageThread({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+      </div>
+
+      {/* Explicit AI status & human takeover bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Badge
+            variant="outline"
+            className={cn(
+              "shrink-0 gap-1 font-medium",
+              aiPaused
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-500",
+            )}
+          >
+            <Bot className="h-3 w-3" />
+            {aiPaused ? "AI Paused" : "AI Active"}
+          </Badge>
+          {aiPaused && aiHandoffSummary ? (
+            <p
+              className="min-w-0 truncate text-muted-foreground"
+              title={aiHandoffSummary}
+            >
+              {aiHandoffSummary}
+            </p>
+          ) : null}
+        </div>
+        <GatedButton
+          type="button"
+          variant="outline"
+          size="sm"
+          canAct={canToggleAi}
+          gateReason={tGate("reasons.sendMessages")}
+          disabled={aiBusy}
+          onClick={handleToggleAi}
+          className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+        >
+          {aiPaused ? (
+            <>
+              <Play className="h-3 w-3" />
+              Resume AI
+            </>
+          ) : (
+            <>
+              <Pause className="h-3 w-3" />
+              Pause AI
+            </>
+          )}
+        </GatedButton>
       </div>
 
       {/* Messages Area */}
