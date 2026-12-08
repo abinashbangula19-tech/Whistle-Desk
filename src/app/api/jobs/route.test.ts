@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -211,6 +213,99 @@ describe('/api/jobs and /api/jobs/[id]', () => {
     );
     expect(pinRes.status).toBe(409);
     expect((await pinRes.json()).error).toBe('OUT_OF_SERVICE_AREA');
+  });
+
+  it('POST /api/jobs handles unlinked walk-in jobs (contact_id=null, catalog_id=null, empty assigned_tech_name)', async () => {
+    h.state.hydratedJob = {
+      id: JOB_ID,
+      status: 'scheduled',
+      contact_id: null,
+      catalog_id: null,
+      pincode: '767026',
+      assigned_tech_name: null,
+      contact: null,
+      catalog: null,
+    };
+
+    const res = await POST(
+      new Request('https://x.test/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contact_id: null,
+          catalog_id: null,
+          job_mode: 'dispatch',
+          window_start: '2026-12-09T04:30:00.000Z',
+          window_end: '2026-12-09T06:30:00.000Z',
+          address_text: 'Walk-in address',
+          pincode: '767026',
+          assigned_tech_name: '',
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(201);
+    expect(h.rpc).toHaveBeenCalledWith(
+      'create_service_job_atomic',
+      expect.objectContaining({
+        p_account_id: 'acc-1',
+        p_contact_id: null,
+        p_conversation_id: null,
+        p_catalog_id: null,
+        p_job_mode: 'dispatch',
+        p_pincode: '767026',
+        p_source: 'manual',
+        p_require_ai_active: false,
+      }),
+    );
+    expect(h.state.adminUpdates).toEqual([]);
+  });
+
+  it('POST /api/jobs logs exact Postgres error and returns 500 when RPC fails', async () => {
+    const pgError = {
+      code: '42883',
+      message: 'function pg_catalog.coalesce(integer, integer) does not exist',
+      details: null,
+      hint: null,
+    };
+    h.rpc.mockResolvedValueOnce({ data: null, error: pgError });
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const res = await POST(
+        new Request('https://x.test/api/jobs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contact_id: null,
+            catalog_id: null,
+            job_mode: 'dispatch',
+            window_start: '2026-12-09T04:30:00.000Z',
+            window_end: '2026-12-09T06:30:00.000Z',
+            address_text: 'Walk-in address',
+            pincode: '767026',
+            assigned_tech_name: '',
+          }),
+        }),
+      );
+
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: 'Failed to create service job' });
+      expect(errSpy).toHaveBeenCalledWith('[POST /api/jobs]', pgError);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('migration 062 uses SQL keywords COALESCE and GREATEST without pg_catalog prefix', () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/062_atomic_service_job_rpc.sql'),
+      'utf8',
+    );
+    expect(sql).not.toMatch(/pg_catalog\.coalesce/i);
+    expect(sql).not.toMatch(/pg_catalog\.greatest/i);
+    expect(sql).toMatch(/\bCOALESCE\(/);
+    expect(sql).toMatch(/\bGREATEST\(/);
   });
 
   it('PATCH /api/jobs/[id] updates status/tech strictly within account_id', async () => {

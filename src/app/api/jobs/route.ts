@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
 
 import {
+  ForbiddenError,
   getCurrentAccount,
   requireRole,
   toErrorResponse,
+  UnauthorizedError,
 } from '@/lib/auth/account';
 import { isUuid } from '@/lib/api/v1/pagination';
 import {
@@ -253,8 +255,19 @@ export async function POST(request: Request) {
       },
     );
 
-    if (rpcErr || !rpcResult || typeof rpcResult !== 'object') {
-      console.error('[POST /api/jobs] create_service_job_atomic error:', rpcErr);
+    if (
+      rpcErr ||
+      !rpcResult ||
+      typeof rpcResult !== 'object' ||
+      Array.isArray(rpcResult)
+    ) {
+      console.error(
+        '[POST /api/jobs]',
+        rpcErr ?? {
+          message: 'Unexpected create_service_job_atomic response',
+          rpcResult,
+        },
+      );
       return NextResponse.json(
         { error: 'Failed to create service job' },
         { status: 500 },
@@ -289,6 +302,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: code }, { status: 400 });
     }
 
+    if (
+      !outcome.job ||
+      typeof outcome.job !== 'object' ||
+      Array.isArray(outcome.job)
+    ) {
+      console.error(
+        '[POST /api/jobs] create_service_job_atomic missing job payload:',
+        outcome,
+      );
+      return NextResponse.json(
+        { error: 'Failed to create service job' },
+        { status: 500 },
+      );
+    }
+
     let createdJob = outcome.job as Record<string, unknown>;
     if (assignedTechName && typeof createdJob?.id === 'string') {
       const { data: updatedRow, error: techErr } = await admin
@@ -298,14 +326,16 @@ export async function POST(request: Request) {
         .eq('account_id', ctx.accountId)
         .select('*')
         .maybeSingle();
-      if (!techErr && updatedRow) {
+      if (techErr) {
+        console.error('[POST /api/jobs] assigned_tech_name update error:', techErr);
+      } else if (updatedRow) {
         createdJob = updatedRow as Record<string, unknown>;
       }
     }
 
     // Hydrate contact + catalog names for immediate UI display.
     if (typeof createdJob?.id === 'string') {
-      const { data: hydrated } = await ctx.supabase
+      const { data: hydrated, error: hydrateErr } = await ctx.supabase
         .from('service_jobs')
         .select(
           '*, contact:contacts(id, name, phone), catalog:catalog(id, name)',
@@ -313,13 +343,18 @@ export async function POST(request: Request) {
         .eq('id', createdJob.id)
         .eq('account_id', ctx.accountId)
         .maybeSingle();
-      if (hydrated) {
+      if (hydrateErr) {
+        console.error('[POST /api/jobs] hydrate error:', hydrateErr);
+      } else if (hydrated) {
         return NextResponse.json({ job: hydrated }, { status: 201 });
       }
     }
 
     return NextResponse.json({ job: createdJob }, { status: 201 });
   } catch (err) {
+    if (!(err instanceof UnauthorizedError) && !(err instanceof ForbiddenError)) {
+      console.error('[POST /api/jobs]', err);
+    }
     return toErrorResponse(err);
   }
 }

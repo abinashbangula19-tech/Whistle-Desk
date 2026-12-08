@@ -68,7 +68,7 @@ BEGIN
   PERFORM pg_catalog.pg_advisory_xact_lock(
     pg_catalog.hashtextextended(
       p_account_id::text || ':' || pg_catalog.to_char(p_window_start AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI'),
-      0
+      0::bigint
     )
   );
 
@@ -120,14 +120,14 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'code', 'ACCOUNT_NOT_FOUND');
   END IF;
 
-  IF pg_catalog.coalesce(pg_catalog.array_length(v_service_pincodes, 1), 0) > 0
+  IF COALESCE(pg_catalog.array_length(v_service_pincodes, 1), 0) > 0
      AND (p_pincode IS NULL OR NOT (p_pincode = ANY(v_service_pincodes))) THEN
     RETURN pg_catalog.jsonb_build_object('ok', false, 'code', 'OUT_OF_SERVICE_AREA');
   END IF;
 
   v_raw_max := v_working_hours->>'max_jobs_per_window';
   IF v_raw_max IS NOT NULL AND v_raw_max ~ '^[0-9]+$' THEN
-    v_max_jobs := pg_catalog.greatest(1, v_raw_max::integer);
+    v_max_jobs := GREATEST(1, v_raw_max::integer);
   ELSE
     v_max_jobs := 1;
   END IF;
@@ -188,7 +188,7 @@ BEGIN
 
   RETURN pg_catalog.jsonb_build_object(
     'ok', true,
-    'job', pg_catalog.row_to_json(v_inserted)
+    'job', pg_catalog.to_jsonb(v_inserted)
   );
 END;
 $$;
