@@ -52,11 +52,20 @@ export interface Profile {
 // Account-sharing entities (017_account_sharing.sql)
 // ============================================================
 
+export interface WorkingHours {
+  timezone: string;
+  days: string[];
+  windows: string[];
+  max_jobs_per_window: number;
+}
+
 export interface Account {
   id: string;
   name: string;
   /** auth.users.id of the immutable owner. */
   owner_user_id: string;
+  service_pincodes?: string[];
+  working_hours?: WorkingHours | null;
   created_at: string;
   updated_at: string;
 }
@@ -231,6 +240,7 @@ export type ContentType =
   /** Customer tapped a reply button or list row on a message we sent. */
   | 'interactive';
 export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+export type AiDispatchStatus = 'pending' | 'processing' | 'done' | 'skipped';
 
 export interface Message {
   id: string;
@@ -280,6 +290,8 @@ export interface Message {
   error_code?: number | null;
   error_title?: string | null;
   error_details?: string | null;
+  /** Outbox tracking status for external AI dispatch (migration 061). */
+  ai_dispatch_status?: AiDispatchStatus | null;
 }
 
 export type ReactionActor = 'customer' | 'agent';
@@ -709,6 +721,52 @@ export interface QuickReply {
   content_text?: string | null;
   /** Set when `kind === 'interactive'`. */
   interactive_payload?: InteractiveMessagePayload | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ============================================================
+// Field-service catalog & service jobs (migration 061)
+// ============================================================
+
+export type JobMode = 'dispatch' | 'site_survey';
+export type ServiceJobStatus = 'scheduled' | 'en_route' | 'completed' | 'cancelled';
+export type ServiceJobSource = 'whatsapp_ai' | 'manual';
+
+export interface CatalogItem {
+  id: string;
+  account_id: string;
+  name: string;
+  description?: string | null;
+  job_mode: JobMode;
+  visiting_or_base_fee: number;
+  fee_waived_on_service: boolean;
+  requires_bill_or_photo: boolean;
+  repeat_cycle_days?: number | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ServiceJob {
+  id: string;
+  account_id: string;
+  contact_id?: string | null;
+  conversation_id?: string | null;
+  catalog_id?: string | null;
+  job_mode: JobMode;
+  window_start: string;
+  window_end: string;
+  assigned_tech_name?: string | null;
+  address_text?: string | null;
+  pincode?: string | null;
+  location_lat?: number | null;
+  location_lng?: number | null;
+  equipment_summary?: string | null;
+  status: ServiceJobStatus;
+  source: ServiceJobSource;
+  reminder_sent: boolean;
+  notes?: string | null;
   created_at: string;
   updated_at: string;
 }
