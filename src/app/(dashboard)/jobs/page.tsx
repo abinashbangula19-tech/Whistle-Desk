@@ -7,9 +7,13 @@ import {
   CalendarCheck2,
   CalendarClock,
   Loader2,
+  MapPin,
+  MessageCircle,
+  Phone,
   Plus,
   RefreshCw,
   UserRoundCheck,
+  Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -27,6 +31,7 @@ import {
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -38,6 +43,10 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/use-auth';
 import { useCan } from '@/hooks/use-can';
+import {
+  buildCallHref,
+  buildWhatsAppHref,
+} from '@/lib/field-service/phone-links';
 import {
   DEFAULT_TIMEZONE,
   DEFAULT_WORKING_WINDOWS,
@@ -93,14 +102,72 @@ const STATUS_OPTIONS: { value: ServiceJobStatus; label: string }[] = [
 function statusBadgeClass(status: ServiceJobStatus): string {
   switch (status) {
     case 'scheduled':
-      return 'border-primary/40 bg-primary/10 text-primary';
+      return 'border-amber-500/40 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400';
     case 'en_route':
-      return 'border-amber-500/40 bg-amber-500/10 text-amber-500';
+      return 'border-amber-500/50 bg-amber-100/80 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300';
     case 'completed':
-      return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500';
+      return 'border-emerald-500/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400';
     case 'cancelled':
-      return 'border-border bg-muted text-muted-foreground';
+      return 'border-rose-500/30 bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400';
   }
+}
+
+function statusPillClass(status: ServiceJobStatus, active: boolean): string {
+  if (active) {
+    return cn(
+      statusBadgeClass(status),
+      'ring-1 ring-current/30 font-semibold shadow-2xs',
+    );
+  }
+  return 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground';
+}
+
+function formatInrFee(fee: number | undefined): string | null {
+  if (fee == null || !Number.isFinite(fee)) return null;
+  return `₹${fee.toLocaleString('en-IN')}`;
+}
+
+function JobStatusPills({
+  job,
+  disabled,
+  onSelect,
+  compact = false,
+}: {
+  job: HydratedJob;
+  disabled: boolean;
+  onSelect: (job: HydratedJob, nextStatus: ServiceJobStatus) => void;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={`Status for ${job.contact?.name || 'service job'}`}
+      className={cn(
+        'grid grid-cols-2 gap-1.5',
+        compact && 'min-w-[172px]',
+      )}
+    >
+      {STATUS_OPTIONS.map((opt) => {
+        const active = job.status === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            disabled={disabled}
+            aria-pressed={active}
+            onClick={() => onSelect(job, opt.value)}
+            className={cn(
+              'inline-flex items-center justify-center rounded-md border px-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+              compact ? 'h-7 text-[11px]' : 'min-h-[36px] font-medium',
+              statusPillClass(opt.value, active),
+            )}
+          >
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export default function JobsPage() {
@@ -116,15 +183,28 @@ export default function JobsPage() {
   const [loading, setLoading] = useState(true);
   const [metrics, setMetrics] = useState<JobsMetrics | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
-  const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
+  const [pendingJobIds, setPendingJobIds] = useState<Record<string, boolean>>({});
   const [techDrafts, setTechDrafts] = useState<Record<string, string>>({});
 
-  // Modal state for Add Manual Job
+  // Modal & fee lookup state
   const [modalOpen, setModalOpen] = useState(false);
   const [contacts, setContacts] = useState<ContactOption[]>([]);
-  const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
+  const [allCatalogItems, setAllCatalogItems] = useState<CatalogItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const catalogItems = useMemo(
+    () => allCatalogItems.filter((item) => item.is_active),
+    [allCatalogItems],
+  );
+
+  const catalogFeeById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of allCatalogItems) {
+      map.set(item.id, item.visiting_or_base_fee);
+    }
+    return map;
+  }, [allCatalogItems]);
 
   const availableWindows = useMemo(() => {
     const w = workingHours?.windows;
@@ -189,6 +269,18 @@ export default function JobsPage() {
     }
   }, []);
 
+  const loadCatalog = useCallback(async () => {
+    try {
+      const res = await fetch('/api/catalog', { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && Array.isArray(data?.items)) {
+        setAllCatalogItems(data.items as CatalogItem[]);
+      }
+    } catch {
+      // Non-blocking fee lookup; jobs board works without catalog prices.
+    }
+  }, []);
+
   useEffect(() => {
     void loadJobs();
   }, [loadJobs]);
@@ -196,6 +288,10 @@ export default function JobsPage() {
   useEffect(() => {
     void loadMetrics();
   }, [loadMetrics]);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
 
   const loadModalOptions = useCallback(async () => {
     if (!accountId) return;
@@ -220,10 +316,7 @@ export default function JobsPage() {
       catalogRes.status === 'fulfilled' &&
       Array.isArray(catalogRes.value?.items)
     ) {
-      const active = (catalogRes.value.items as CatalogItem[]).filter(
-        (i) => i.is_active,
-      );
-      setCatalogItems(active);
+      setAllCatalogItems(catalogRes.value.items as CatalogItem[]);
     }
   }, [accountId]);
 
@@ -243,11 +336,20 @@ export default function JobsPage() {
     void loadModalOptions();
   };
 
+  const setJobPending = useCallback((jobId: string, pending: boolean) => {
+    setPendingJobIds((prev) => {
+      if (pending) return { ...prev, [jobId]: true };
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
+    });
+  }, []);
+
   const patchJob = async (
     jobId: string,
     payload: Record<string, unknown>,
   ): Promise<boolean> => {
-    setUpdatingJobId(jobId);
+    setJobPending(jobId, true);
     try {
       const res = await fetch(`/api/jobs/${jobId}`, {
         method: 'PATCH',
@@ -271,9 +373,55 @@ export default function JobsPage() {
       toast.error('Network error updating job');
       return false;
     } finally {
-      setUpdatingJobId(null);
+      setJobPending(jobId, false);
     }
   };
+
+  const handleStatusUpdate = useCallback(
+    async (job: HydratedJob, nextStatus: ServiceJobStatus) => {
+      if (!canEditJobs || job.status === nextStatus || pendingJobIds[job.id]) {
+        return;
+      }
+      const previousJob = job;
+
+      // Optimistic status update so field technicians get instant feedback.
+      setJobs((prev) =>
+        prev.map((j) => (j.id === job.id ? { ...j, status: nextStatus } : j)),
+      );
+      setJobPending(job.id, true);
+
+      try {
+        const res = await fetch(`/api/jobs/${job.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: nextStatus }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setJobs((prev) =>
+            prev.map((j) => (j.id === job.id ? previousJob : j)),
+          );
+          toast.error(data?.error ?? 'Failed to update job status');
+          return;
+        }
+        if (data?.job) {
+          const updated = data.job as HydratedJob;
+          setJobs((prev) =>
+            prev.map((j) => (j.id === job.id ? updated : j)),
+          );
+        }
+        void loadMetrics();
+      } catch {
+        setJobs((prev) =>
+          prev.map((j) => (j.id === job.id ? previousJob : j)),
+        );
+        toast.error('Network error updating job status');
+      } finally {
+        setJobPending(job.id, false);
+      }
+    },
+    [canEditJobs, pendingJobIds, setJobPending, loadMetrics],
+  );
 
   const handleTechSave = async (job: HydratedJob) => {
     if (!canEditJobs) return;
@@ -395,95 +543,123 @@ export default function JobsPage() {
       </div>
 
       {/* Owner ROI & Automation Summary Strip */}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card className="min-w-0">
+          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
+            <div className="min-w-0 space-y-1">
+              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
                 Auto-Booked Jobs
               </p>
-              <p className="text-2xl font-bold tracking-tight text-foreground">
-                {metricsLoading && !metrics
-                  ? '—'
-                  : (metrics?.auto_booked_jobs ?? 0)}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                {metrics && metrics.auto_booked_value_inr > 0
-                  ? `₹${metrics.auto_booked_value_inr.toLocaleString('en-IN')} quoted · ${metrics.window_days}d`
-                  : `WhatsApp AI · last ${metrics?.window_days ?? 30}d`}
-              </p>
+              {metricsLoading && !metrics ? (
+                <>
+                  <Skeleton className="h-7 w-14" />
+                  <Skeleton className="h-3 w-24" />
+                </>
+              ) : (
+                <>
+                  <p className="text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
+                    {metrics?.auto_booked_jobs ?? 0}
+                  </p>
+                  <p className="truncate text-[11px] tabular-nums text-muted-foreground">
+                    {metrics && metrics.auto_booked_value_inr > 0
+                      ? `₹${metrics.auto_booked_value_inr.toLocaleString('en-IN')} quoted · ${metrics.window_days}d`
+                      : `WhatsApp AI · last ${metrics?.window_days ?? 30}d`}
+                  </p>
+                </>
+              )}
             </div>
-            <div className="rounded-md bg-emerald-500/10 p-2 text-emerald-500">
+            <div className="shrink-0 rounded-md bg-emerald-500/10 p-1.5 text-emerald-600 dark:text-emerald-400 sm:p-2">
               <CalendarCheck2 className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardContent className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">
+        <Card className="min-w-0">
+          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
+            <div className="min-w-0 space-y-1">
+              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
                 AI Replies Sent
               </p>
-              <p className="text-2xl font-bold tracking-tight text-foreground">
-                {metricsLoading && !metrics
-                  ? '—'
-                  : (metrics?.ai_replies_sent ?? 0)}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                Automated WhatsApp · {metrics?.window_days ?? 30}d
-              </p>
+              {metricsLoading && !metrics ? (
+                <>
+                  <Skeleton className="h-7 w-14" />
+                  <Skeleton className="h-3 w-24" />
+                </>
+              ) : (
+                <>
+                  <p className="text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
+                    {metrics?.ai_replies_sent ?? 0}
+                  </p>
+                  <p className="truncate text-[11px] tabular-nums text-muted-foreground">
+                    Automated WhatsApp · {metrics?.window_days ?? 30}d
+                  </p>
+                </>
+              )}
             </div>
-            <div className="rounded-md bg-primary/10 p-2 text-primary">
+            <div className="shrink-0 rounded-md bg-primary-soft p-1.5 text-primary sm:p-2">
               <Bot className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardContent className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">
+        <Card className="min-w-0">
+          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
+            <div className="min-w-0 space-y-1">
+              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
                 Lifecycle Nudges Sent
               </p>
-              <p className="text-2xl font-bold tracking-tight text-foreground">
-                {metricsLoading && !metrics
-                  ? '—'
-                  : (metrics?.lifecycle_nudges_sent ?? 0)}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                Reminders &amp; follow-ups · {metrics?.window_days ?? 30}d
-              </p>
+              {metricsLoading && !metrics ? (
+                <>
+                  <Skeleton className="h-7 w-14" />
+                  <Skeleton className="h-3 w-24" />
+                </>
+              ) : (
+                <>
+                  <p className="text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
+                    {metrics?.lifecycle_nudges_sent ?? 0}
+                  </p>
+                  <p className="truncate text-[11px] tabular-nums text-muted-foreground">
+                    Reminders &amp; follow-ups · {metrics?.window_days ?? 30}d
+                  </p>
+                </>
+              )}
             </div>
-            <div className="rounded-md bg-sky-500/10 p-2 text-sky-500">
+            <div className="shrink-0 rounded-md bg-amber-500/10 p-1.5 text-amber-600 dark:text-amber-400 sm:p-2">
               <BellRing className="h-4 w-4" />
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardContent className="flex items-start justify-between gap-3 p-4">
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">
+        <Card className="min-w-0">
+          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
+            <div className="min-w-0 space-y-1">
+              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
                 Human Escalations
               </p>
-              <p
-                className={cn(
-                  'text-2xl font-bold tracking-tight',
-                  (metrics?.human_escalations ?? 0) > 0
-                    ? 'text-amber-500'
-                    : 'text-foreground',
-                )}
-              >
-                {metricsLoading && !metrics
-                  ? '—'
-                  : (metrics?.human_escalations ?? 0)}
-              </p>
-              <p className="text-[11px] text-muted-foreground">
-                Paused conversations (AI off)
-              </p>
+              {metricsLoading && !metrics ? (
+                <>
+                  <Skeleton className="h-7 w-14" />
+                  <Skeleton className="h-3 w-24" />
+                </>
+              ) : (
+                <>
+                  <p
+                    className={cn(
+                      'text-xl font-bold tracking-tight tabular-nums sm:text-2xl',
+                      (metrics?.human_escalations ?? 0) > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-foreground',
+                    )}
+                  >
+                    {metrics?.human_escalations ?? 0}
+                  </p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    Paused conversations (AI off)
+                  </p>
+                </>
+              )}
             </div>
-            <div className="rounded-md bg-amber-500/10 p-2 text-amber-500">
+            <div className="shrink-0 rounded-md bg-rose-500/10 p-1.5 text-rose-600 dark:text-rose-400 sm:p-2">
               <UserRoundCheck className="h-4 w-4" />
             </div>
           </CardContent>
@@ -530,153 +706,382 @@ export default function JobsPage() {
         </div>
       </div>
 
-      {/* Jobs table */}
-      <Card>
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              Loading jobs...
-            </div>
-          ) : jobs.length === 0 ? (
-            <div className="py-12 text-center">
-              <p className="text-sm font-medium text-foreground">
-                No service jobs in this view
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Jobs booked by WhatsApp AI or manually will appear here.
-              </p>
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Arrival Window</TableHead>
-                  <TableHead>Customer</TableHead>
-                  <TableHead>Service &amp; Mode</TableHead>
-                  <TableHead>Equipment</TableHead>
-                  <TableHead>Address</TableHead>
-                  <TableHead>Source</TableHead>
-                  <TableHead>Technician</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {jobs.map((job) => {
-                  const formatted = formatJobWindow(
-                    job.window_start,
-                    job.window_end,
-                    timeZone,
-                  );
-                  const isBusy = updatingJobId === job.id;
-                  return (
-                    <TableRow key={job.id}>
-                      <TableCell className="whitespace-nowrap">
-                        <div className="text-xs font-medium text-foreground">
-                          {formatted.dateLabel}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {formatted.timeRangeLabel}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="text-xs font-medium text-foreground">
-                          {job.contact?.name || 'Walk-in / Unlinked'}
-                        </div>
-                        {job.contact?.phone ? (
-                          <div className="text-xs text-muted-foreground">
-                            {job.contact.phone}
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col items-start gap-1">
-                          <span className="text-xs font-medium text-foreground">
-                            {job.catalog?.name || 'General service'}
-                          </span>
-                          <Badge variant="outline" className="text-[10px]">
-                            {job.job_mode === 'site_survey'
-                              ? 'Site Survey'
-                              : 'Dispatch'}
-                          </Badge>
-                        </div>
-                      </TableCell>
-                      <TableCell className="max-w-[180px]">
-                        <span className="line-clamp-2 text-xs text-muted-foreground">
-                          {job.equipment_summary || '—'}
+      {/* Responsive Jobs Board: stacked cards on mobile (<md), full table on desktop */}
+      {loading ? (
+        <>
+          <div className="space-y-3 md:hidden" aria-busy="true" aria-label="Loading jobs">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <Card key={i}>
+                <CardContent className="space-y-3 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <Skeleton className="h-5 w-20 rounded-full" />
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-5 w-12 rounded-md" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Skeleton className="h-4 w-40" />
+                    <Skeleton className="h-3.5 w-28" />
+                  </div>
+                  <Skeleton className="h-3.5 w-full" />
+                  <Skeleton className="h-3.5 w-3/4" />
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <Skeleton className="h-10 w-full rounded-md" />
+                    <Skeleton className="h-10 w-full rounded-md" />
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+
+          <Card className="hidden md:block" aria-busy="true" aria-label="Loading jobs">
+            <CardContent className="divide-y divide-border p-0">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="grid grid-cols-8 items-center gap-4 px-4 py-3.5">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-5 w-16 rounded-full" />
+                  <Skeleton className="h-7 w-24" />
+                  <Skeleton className="h-12 w-36" />
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </>
+      ) : jobs.length === 0 ? (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <p className="text-sm font-medium text-foreground">
+              No service jobs in this view
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Jobs booked by WhatsApp AI or manually will appear here.
+            </p>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          {/* Mobile thumb-friendly cards */}
+          <div className="space-y-3 md:hidden">
+            {jobs.map((job) => {
+              const formatted = formatJobWindow(
+                job.window_start,
+                job.window_end,
+                timeZone,
+              );
+              const isBusy = Boolean(pendingJobIds[job.id]);
+              const feeLabel = formatInrFee(
+                job.catalog_id ? catalogFeeById.get(job.catalog_id) : undefined,
+              );
+              const callHref = buildCallHref(job.contact?.phone);
+              const waHref = buildWhatsAppHref(job.contact?.phone);
+              const currentStatusLabel =
+                STATUS_OPTIONS.find((opt) => opt.value === job.status)?.label ??
+                job.status;
+
+              return (
+                <Card key={job.id} className="overflow-hidden">
+                  <CardContent className="space-y-3 p-4">
+                    {/* Top row: status badge, IST slot window, optional ₹ fee */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          'text-[11px] font-semibold',
+                          statusBadgeClass(job.status),
+                        )}
+                      >
+                        {currentStatusLabel}
+                      </Badge>
+                      <span className="text-xs font-medium tabular-nums text-foreground">
+                        {formatted.dateLabel} · {formatted.timeRangeLabel}
+                      </span>
+                      {feeLabel ? (
+                        <span className="rounded-md bg-primary-soft px-2 py-0.5 text-xs font-semibold tabular-nums text-primary">
+                          {feeLabel}
                         </span>
-                      </TableCell>
-                      <TableCell className="max-w-[220px]">
-                        <div className="line-clamp-2 text-xs text-foreground">
-                          {job.address_text || '—'}
-                        </div>
-                        {job.pincode ? (
-                          <div className="text-[11px] text-muted-foreground">
-                            PIN {job.pincode}
-                          </div>
+                      ) : null}
+                    </div>
+
+                    {/* Customer & Service summary */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-foreground">
+                          {job.contact?.name || 'Walk-in / Unlinked'}
+                        </p>
+                        {job.contact?.phone ? (
+                          <p className="text-xs tabular-nums text-muted-foreground">
+                            {job.contact.phone}
+                          </p>
                         ) : null}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary" className="text-[10px]">
-                          {job.source === 'whatsapp_ai'
-                            ? 'WhatsApp AI'
-                            : 'Manual'}
+                      </div>
+                      <Badge variant="secondary" className="shrink-0 text-[10px]">
+                        {job.source === 'whatsapp_ai' ? 'WhatsApp AI' : 'Manual'}
+                      </Badge>
+                    </div>
+
+                    {/* Equipment & Service details */}
+                    <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/30 p-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="font-medium text-foreground">
+                          {job.catalog?.name || 'General service'}
+                        </span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {job.job_mode === 'site_survey'
+                            ? 'Site Survey'
+                            : 'Dispatch'}
                         </Badge>
-                      </TableCell>
-                      <TableCell className="min-w-[140px]">
-                        <Input
-                          value={techDrafts[job.id] ?? ''}
-                          disabled={!canEditJobs || isBusy}
-                          placeholder="Assign tech"
-                          onChange={(e) =>
-                            setTechDrafts((prev) => ({
-                              ...prev,
-                              [job.id]: e.target.value,
-                            }))
+                      </div>
+                      {job.equipment_summary ? (
+                        <div className="flex items-start gap-1.5 text-muted-foreground">
+                          <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                          <span>{job.equipment_summary}</span>
+                        </div>
+                      ) : null}
+                      <div className="flex items-start gap-1.5 text-foreground">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <div>
+                          <span>{job.address_text || '—'}</span>
+                          {job.pincode ? (
+                            <span className="ml-1.5 font-medium tabular-nums text-muted-foreground">
+                              · PIN {job.pincode}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Technician assignment */}
+                    <div className="space-y-1">
+                      <Label
+                        htmlFor={`mobile-tech-${job.id}`}
+                        className="text-[11px] text-muted-foreground"
+                      >
+                        Assigned technician
+                      </Label>
+                      <Input
+                        id={`mobile-tech-${job.id}`}
+                        value={techDrafts[job.id] ?? ''}
+                        disabled={!canEditJobs || isBusy}
+                        placeholder="Assign tech"
+                        onChange={(e) =>
+                          setTechDrafts((prev) => ({
+                            ...prev,
+                            [job.id]: e.target.value,
+                          }))
+                        }
+                        onBlur={() => void handleTechSave(job)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.currentTarget.blur();
                           }
-                          onBlur={() => void handleTechSave(job)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.currentTarget.blur();
-                            }
-                          }}
-                          className="h-7 text-xs"
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <select
-                          aria-label="Job status"
-                          value={job.status}
-                          disabled={!canEditJobs || isBusy}
-                          onChange={(e) =>
-                            void patchJob(job.id, {
-                              status: e.target.value as ServiceJobStatus,
-                            })
-                          }
-                          className={cn(
-                            'h-7 rounded-md border px-2 text-xs font-medium outline-none',
-                            statusBadgeClass(job.status),
+                        }}
+                        className="h-9 text-xs"
+                      />
+                    </div>
+
+                    {/* Optimistic status quick-pills */}
+                    <JobStatusPills
+                      job={job}
+                      disabled={!canEditJobs || isBusy}
+                      onSelect={(target, nextStatus) =>
+                        void handleStatusUpdate(target, nextStatus)
+                      }
+                    />
+
+                    {/* One-tap Call & WhatsApp field actions */}
+                    {(callHref || waHref) && (
+                      <div className="grid grid-cols-2 gap-2 pt-0.5">
+                        {callHref ? (
+                          <a
+                            href={callHref}
+                            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                          >
+                            <Phone className="h-3.5 w-3.5 text-primary" />
+                            Call
+                          </a>
+                        ) : (
+                          <span />
+                        )}
+                        {waHref ? (
+                          <a
+                            href={waHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            WhatsApp
+                          </a>
+                        ) : null}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+
+          {/* Desktop Schedule Table */}
+          <Card className="hidden md:block">
+            <CardContent className="p-0">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Arrival Window</TableHead>
+                    <TableHead>Customer</TableHead>
+                    <TableHead>Service &amp; Fee</TableHead>
+                    <TableHead>Equipment</TableHead>
+                    <TableHead>Address</TableHead>
+                    <TableHead>Source</TableHead>
+                    <TableHead>Technician</TableHead>
+                    <TableHead>Status</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {jobs.map((job) => {
+                    const formatted = formatJobWindow(
+                      job.window_start,
+                      job.window_end,
+                      timeZone,
+                    );
+                    const isBusy = Boolean(pendingJobIds[job.id]);
+                    const feeLabel = formatInrFee(
+                      job.catalog_id
+                        ? catalogFeeById.get(job.catalog_id)
+                        : undefined,
+                    );
+                    const callHref = buildCallHref(job.contact?.phone);
+                    const waHref = buildWhatsAppHref(job.contact?.phone);
+
+                    return (
+                      <TableRow key={job.id}>
+                        <TableCell className="whitespace-nowrap tabular-nums">
+                          <div className="text-xs font-medium text-foreground">
+                            {formatted.dateLabel}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {formatted.timeRangeLabel}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="text-xs font-medium text-foreground">
+                            {job.contact?.name || 'Walk-in / Unlinked'}
+                          </div>
+                          {job.contact?.phone ? (
+                            <div className="text-xs tabular-nums text-muted-foreground">
+                              {job.contact.phone}
+                            </div>
+                          ) : null}
+                          {(callHref || waHref) && (
+                            <div className="mt-1.5 flex items-center gap-1.5">
+                              {callHref && (
+                                <a
+                                  href={callHref}
+                                  className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-1.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+                                  title={`Call ${job.contact?.phone}`}
+                                >
+                                  <Phone className="h-3 w-3 text-primary" />
+                                  Call
+                                </a>
+                              )}
+                              {waHref && (
+                                <a
+                                  href={waHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex h-6 items-center gap-1 rounded border border-emerald-500/30 bg-emerald-50 px-1.5 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
+                                  title={`WhatsApp ${job.contact?.phone}`}
+                                >
+                                  <MessageCircle className="h-3 w-3" />
+                                  WA
+                                </a>
+                              )}
+                            </div>
                           )}
-                        >
-                          {STATUS_OPTIONS.map((opt) => (
-                            <option
-                              key={opt.value}
-                              value={opt.value}
-                              className="bg-popover text-popover-foreground"
-                            >
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-col items-start gap-1">
+                            <span className="text-xs font-medium text-foreground">
+                              {job.catalog?.name || 'General service'}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="outline" className="text-[10px]">
+                                {job.job_mode === 'site_survey'
+                                  ? 'Site Survey'
+                                  : 'Dispatch'}
+                              </Badge>
+                              {feeLabel ? (
+                                <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
+                                  {feeLabel}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell className="max-w-[180px]">
+                          <span className="line-clamp-2 text-xs text-muted-foreground">
+                            {job.equipment_summary || '—'}
+                          </span>
+                        </TableCell>
+                        <TableCell className="max-w-[220px]">
+                          <div className="line-clamp-2 text-xs text-foreground">
+                            {job.address_text || '—'}
+                          </div>
+                          {job.pincode ? (
+                            <div className="text-[11px] tabular-nums text-muted-foreground">
+                              PIN {job.pincode}
+                            </div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="secondary" className="text-[10px]">
+                            {job.source === 'whatsapp_ai'
+                              ? 'WhatsApp AI'
+                              : 'Manual'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="min-w-[140px]">
+                          <Input
+                            value={techDrafts[job.id] ?? ''}
+                            disabled={!canEditJobs || isBusy}
+                            placeholder="Assign tech"
+                            onChange={(e) =>
+                              setTechDrafts((prev) => ({
+                                ...prev,
+                                [job.id]: e.target.value,
+                              }))
+                            }
+                            onBlur={() => void handleTechSave(job)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            className="h-7 text-xs"
+                          />
+                        </TableCell>
+                        <TableCell>
+                          <JobStatusPills
+                            compact
+                            job={job}
+                            disabled={!canEditJobs || isBusy}
+                            onSelect={(target, nextStatus) =>
+                              void handleStatusUpdate(target, nextStatus)
+                            }
+                          />
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </>
+      )}
 
       {/* Add Manual Job Dialog */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>

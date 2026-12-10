@@ -71,6 +71,7 @@ import {
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { GatedButton } from "@/components/ui/gated-button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCan } from "@/hooks/use-can";
 import {
   confirmedSendUpdate,
@@ -208,6 +209,10 @@ export function MessageThread({
   const [aiPaused, setAiPaused] = useState(false);
   const [aiHandoffSummary, setAiHandoffSummary] = useState<string | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const activeConvIdRef = useRef<string | undefined>(conversation?.id);
+  useEffect(() => {
+    activeConvIdRef.current = conversation?.id;
+  }, [conversation?.id]);
   useEffect(() => {
     setAiPaused(Boolean(conversation?.ai_autoreply_disabled));
     setAiHandoffSummary(conversation?.ai_handoff_summary ?? null);
@@ -218,34 +223,69 @@ export function MessageThread({
   ]);
   const handleToggleAi = useCallback(async () => {
     if (!conversation || aiBusy) return;
-    const nextPaused = !aiPaused;
+    const targetConvId = conversation.id;
+    const prevPaused = aiPaused;
+    const prevSummary = aiHandoffSummary;
+    const nextPaused = !prevPaused;
+    const optimisticSummary = nextPaused ? prevSummary : null;
+
+    // Optimistic flip across both the chat header and conversation list row.
+    setAiPaused(nextPaused);
+    setAiHandoffSummary(optimisticSummary);
+    onAiStatusChange?.(targetConvId, {
+      ai_autoreply_disabled: nextPaused,
+      ai_handoff_summary: optimisticSummary,
+    });
     setAiBusy(true);
+
     try {
-      const res = await fetch(`/api/conversations/${conversation.id}/ai-status`, {
+      const res = await fetch(`/api/conversations/${targetConvId}/ai-status`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ai_autoreply_disabled: nextPaused }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (activeConvIdRef.current === targetConvId) {
+          setAiPaused(prevPaused);
+          setAiHandoffSummary(prevSummary);
+        }
+        onAiStatusChange?.(targetConvId, {
+          ai_autoreply_disabled: prevPaused,
+          ai_handoff_summary: prevSummary,
+        });
         toast.error(data?.error ?? "Failed to update AI status");
         return;
       }
       const resolvedPaused = Boolean(data.ai_autoreply_disabled);
       const resolvedSummary = (data.ai_handoff_summary as string | null) ?? null;
-      setAiPaused(resolvedPaused);
-      setAiHandoffSummary(resolvedSummary);
-      onAiStatusChange?.(conversation.id, {
+      if (activeConvIdRef.current === targetConvId) {
+        setAiPaused(resolvedPaused);
+        setAiHandoffSummary(resolvedSummary);
+      }
+      onAiStatusChange?.(targetConvId, {
         ai_autoreply_disabled: resolvedPaused,
         ai_handoff_summary: resolvedSummary,
       });
-      toast.success(resolvedPaused ? "AI paused for this conversation" : "AI resumed for this conversation");
+      toast.success(
+        resolvedPaused
+          ? "AI paused for this conversation"
+          : "AI resumed for this conversation",
+      );
     } catch {
+      if (activeConvIdRef.current === targetConvId) {
+        setAiPaused(prevPaused);
+        setAiHandoffSummary(prevSummary);
+      }
+      onAiStatusChange?.(targetConvId, {
+        ai_autoreply_disabled: prevPaused,
+        ai_handoff_summary: prevSummary,
+      });
       toast.error("Network error updating AI status");
     } finally {
       setAiBusy(false);
     }
-  }, [conversation, aiBusy, aiPaused, onAiStatusChange]);
+  }, [conversation, aiBusy, aiPaused, aiHandoffSummary, onAiStatusChange]);
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
@@ -1062,19 +1102,19 @@ export function MessageThread({
     // clipped and the hover toolbar overlaps the Tags panel. Letting the
     // root shrink lets the bubbles' break-words / max-w caps apply.
     // Issue #257.
-    <div className={cn("flex min-w-0 flex-1 flex-col", DOODLE_BG_CLASSES)}>
+    <div className={cn("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-          {/* Back-to-list button — mobile only. Hidden on lg+ where the
+          {/* Back-to-list button — mobile only (<md). Hidden on md+ where the
               conversation list is always visible next to the thread. */}
           {onBack && (
             <button
               type="button"
               onClick={onBack}
               aria-label={t("backToConversations")}
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
+              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
@@ -1084,7 +1124,7 @@ export function MessageThread({
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-foreground">{displayName}</h2>
-            <p className="truncate text-xs text-muted-foreground">
+            <p className="truncate text-xs tabular-nums text-muted-foreground">
               {contactHandle(contact)}
             </p>
           </div>
@@ -1093,8 +1133,8 @@ export function MessageThread({
           <Badge
             variant="outline"
             className={cn(
-              "ml-1 hidden gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
-              sessionInfo.expired ? "text-red-400" : "text-primary"
+              "ml-1 hidden gap-1 border-border text-[10px] tabular-nums sm:inline-flex sm:ml-2",
+              sessionInfo.expired ? "text-rose-600 dark:text-rose-400" : "text-primary"
             )}
           >
             <Clock className="h-3 w-3" />
@@ -1245,17 +1285,23 @@ export function MessageThread({
       </div>
 
       {/* Explicit AI status & human takeover bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2 text-xs">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/95 px-3 py-2 text-xs sm:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Badge
             variant="outline"
             className={cn(
-              "shrink-0 gap-1 font-medium",
+              "shrink-0 gap-1.5 font-medium",
               aiPaused
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
-                : "border-emerald-500/40 bg-emerald-500/10 text-emerald-500",
+                ? "border-rose-500/30 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-400"
+                : "border-emerald-500/30 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-400",
             )}
           >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                aiPaused ? "bg-rose-500" : "bg-emerald-500",
+              )}
+            />
             <Bot className="h-3 w-3" />
             {aiPaused ? "AI Paused" : "AI Active"}
           </Badge>
@@ -1276,7 +1322,12 @@ export function MessageThread({
           gateReason={tGate("reasons.sendMessages")}
           disabled={aiBusy}
           onClick={handleToggleAi}
-          className="h-7 shrink-0 gap-1.5 px-2.5 text-xs"
+          className={cn(
+            "h-7 shrink-0 gap-1.5 px-2.5 text-xs font-medium",
+            aiPaused
+              ? "border-emerald-500/40 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/15"
+              : "border-rose-500/30 text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15",
+          )}
         >
           {aiPaused ? (
             <>
@@ -1293,10 +1344,43 @@ export function MessageThread({
       </div>
 
       {/* Messages Area */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 sm:px-4">
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <div className="space-y-3 py-2" aria-busy="true" aria-label="Loading messages">
+            <div className="flex justify-start">
+              <div className="space-y-1.5 rounded-2xl rounded-bl-md bg-card/80 p-3 shadow-xs">
+                <Skeleton className="h-3.5 w-48" />
+                <Skeleton className="h-3.5 w-32" />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <div className="space-y-1.5 rounded-2xl rounded-br-md bg-primary/15 p-3">
+                <Skeleton className="h-3.5 w-52 bg-primary/25 dark:bg-primary/30" />
+                <Skeleton className="h-3 w-20 bg-primary/20 dark:bg-primary/25" />
+              </div>
+            </div>
+            <div className="flex justify-start">
+              <div className="space-y-1.5 rounded-2xl rounded-bl-md bg-card/80 p-3 shadow-xs">
+                <Skeleton className="h-3.5 w-56" />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <div className="space-y-1.5 rounded-2xl rounded-br-md bg-primary/15 p-3">
+                <Skeleton className="h-3.5 w-44 bg-primary/25 dark:bg-primary/30" />
+                <Skeleton className="h-3.5 w-36 bg-primary/25 dark:bg-primary/30" />
+              </div>
+            </div>
+            <div className="flex justify-start">
+              <div className="space-y-1.5 rounded-2xl rounded-bl-md bg-card/80 p-3 shadow-xs">
+                <Skeleton className="h-3.5 w-36" />
+                <Skeleton className="h-3 w-16" />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <div className="space-y-1.5 rounded-2xl rounded-br-md bg-primary/15 p-3">
+                <Skeleton className="h-3.5 w-40 bg-primary/25 dark:bg-primary/30" />
+              </div>
+            </div>
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12">

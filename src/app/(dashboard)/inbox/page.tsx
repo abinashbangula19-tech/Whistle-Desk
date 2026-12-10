@@ -599,15 +599,14 @@ function InboxPageInner() {
     [activeConversation]
   );
 
-  // On mobile (<lg) we show a SINGLE pane — either the list or the
+  // On mobile (<md) we show a SINGLE pane — either the list or the
   // thread — rather than cramming both side-by-side. Selecting a
-  // conversation slides the thread in; the thread's back button pops
-  // it back to the list. On lg+ both panes render side-by-side as
-  // before, unchanged.
+  // conversation opens the thread; the thread's back button pops
+  // it back to the list. On md+ both panes render side-by-side.
   const hasActiveConv = !!activeConversation;
 
   return (
-    <div className="-m-4 flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden sm:-m-6">
+    <div className="-m-4 flex h-[calc(100dvh-3.5rem)] min-w-0 flex-col overflow-hidden overflow-x-hidden sm:-m-6">
       {/* WhatsApp connection banner — in the flex column, not absolute,
           so it pushes the panels down instead of overlapping them. */}
       {whatsappConnected === false && (
@@ -619,14 +618,14 @@ function InboxPageInner() {
         </div>
       )}
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {/* Left panel: Conversation list.
-            Hidden on mobile when a conversation is selected so the
-            thread can occupy the full width. Always visible on lg+. */}
+            Hidden on mobile (<md) when a conversation is selected so the
+            thread can occupy the full width. Always visible on md+. */}
         <div
           className={cn(
-            "flex h-full min-w-0 flex-1 lg:flex-none",
-            hasActiveConv ? "hidden lg:flex" : "flex",
+            "flex h-full min-h-0 min-w-0 flex-1 md:flex-none",
+            hasActiveConv ? "hidden md:flex" : "flex",
           )}
         >
           <ConversationList
@@ -640,8 +639,8 @@ function InboxPageInner() {
         </div>
 
         {/* Center panel: Message thread.
-            Hidden on mobile when no conversation is selected so the
-            list can occupy the full width. Always visible on lg+
+            Hidden on mobile (<md) when no conversation is selected so the
+            list can occupy the full width. Always visible on md+
             (shows its own empty-state if no thread is picked yet).
 
             `min-w-0` is load-bearing: without it, a single wide piece
@@ -651,8 +650,8 @@ function InboxPageInner() {
             on the right. Issue #165. */}
         <div
           className={cn(
-            "flex h-full min-w-0 flex-1 lg:flex",
-            hasActiveConv ? "flex" : "hidden lg:flex",
+            "flex h-full min-h-0 min-w-0 flex-1 md:flex",
+            hasActiveConv ? "flex" : "hidden md:flex",
           )}
         >
           <MessageThread

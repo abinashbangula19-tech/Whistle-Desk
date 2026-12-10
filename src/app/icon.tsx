@@ -1,12 +1,8 @@
 import { ImageResponse } from "next/og";
 
-// Replaces the default Next.js favicon with the brand mark — Hostinger
-// violet rounded square + white chat-square glyph — matching the
-// sidebar logo in `src/components/layout/sidebar.tsx`. Next.js renders
-// this at build time and auto-injects <link rel="icon"> into <head>.
-//
-// This route takes precedence over src/app/favicon.ico, which is the
-// Next.js default and can stay on disk harmlessly (or be removed).
+// Whistle-Desk app icon — dark obsidian (#18181B) rounded square with a crisp
+// white geometric whistle and a subtle emerald (#10B981) live-accent dot,
+// matching `WhistleMark` in `src/components/brand/whistle-mark.tsx`.
 
 export const runtime = "edge";
 export const size = { width: 32, height: 32 };
@@ -22,8 +18,8 @@ export default function Icon() {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#7c3aed", // primary (Hostinger-aligned purple)
-          borderRadius: 6,
+          background: "#18181B",
+          borderRadius: 7,
         }}
       >
         <svg
@@ -31,12 +27,16 @@ export default function Icon() {
           height="20"
           viewBox="0 0 24 24"
           fill="none"
-          stroke="#ffffff"
-          strokeWidth="2.5"
+          stroke="#FFFFFF"
+          strokeWidth="2.2"
           strokeLinecap="round"
           strokeLinejoin="round"
         >
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          <path d="M11 8h9l-2 4h-2.2a5.5 5.5 0 1 1-4.8-4Z" />
+          <circle cx="9.5" cy="14.5" r="1.5" fill="#FFFFFF" stroke="none" />
+          <path d="M6.5 5.5 8 7" />
+          <path d="M11 3.5V5" />
+          <circle cx="19" cy="5" r="2.25" fill="#10B981" stroke="none" />
         </svg>
       </div>
     ),
