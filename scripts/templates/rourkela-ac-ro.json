@@ -1,0 +1,95 @@
+{
+  "template_name": "Rourkela AC & RO Service Shop",
+  "vertical": "ac_ro_field_service",
+  "service_pincodes": [
+    "769001",
+    "769002",
+    "769003",
+    "769004",
+    "769005",
+    "769006",
+    "769007",
+    "769008",
+    "769009",
+    "769010",
+    "769011",
+    "769012",
+    "769013",
+    "769014",
+    "769015"
+  ],
+  "working_hours": {
+    "timezone": "Asia/Kolkata",
+    "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
+    "windows": [
+      "09:00-11:00",
+      "11:00-13:00",
+      "14:00-16:00",
+      "16:00-18:00",
+      "18:00-20:00"
+    ],
+    "max_jobs_per_window": 2
+  },
+  "catalog": [
+    {
+      "name": "Split/Window AC General Service",
+      "description": "Foam jet wash, indoor/outdoor coil cleaning, drain flush, and cooling performance check for Split & Window AC.",
+      "job_mode": "dispatch",
+      "visiting_or_base_fee": 599,
+      "fee_waived_on_service": false,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": 180,
+      "is_active": true
+    },
+    {
+      "name": "AC Gas Refill",
+      "description": "Leak pressure test, vacuuming, and refrigerant top-up/refill (R32/R410A/R22) for Split & Window AC.",
+      "job_mode": "dispatch",
+      "visiting_or_base_fee": 2499,
+      "fee_waived_on_service": false,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": null,
+      "is_active": true
+    },
+    {
+      "name": "AC Installation",
+      "description": "Standard indoor + outdoor unit mounting, copper piping connection, and vacuum commissioning.",
+      "job_mode": "dispatch",
+      "visiting_or_base_fee": 1499,
+      "fee_waived_on_service": false,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": null,
+      "is_active": true
+    },
+    {
+      "name": "RO Filter/Membrane Service",
+      "description": "Sediment/carbon filter check, RO membrane inspection, TDS calibration, and sanitization.",
+      "job_mode": "dispatch",
+      "visiting_or_base_fee": 499,
+      "fee_waived_on_service": true,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": 180,
+      "is_active": true
+    },
+    {
+      "name": "RO Installation",
+      "description": "Wall-mount RO water purifier installation with inlet tap valve, reject pipe, and TDS check.",
+      "job_mode": "dispatch",
+      "visiting_or_base_fee": 599,
+      "fee_waived_on_service": false,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": null,
+      "is_active": true
+    },
+    {
+      "name": "New Copper/Alkaline RO Unit Inquiry",
+      "description": "Free home water TDS test & site survey to recommend the right Copper/Alkaline RO model and quote.",
+      "job_mode": "site_survey",
+      "visiting_or_base_fee": 0,
+      "fee_waived_on_service": true,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": null,
+      "is_active": true
+    }
+  ]
+}

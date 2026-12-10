@@ -13,7 +13,9 @@ import {
   isWindowOpen24h,
   markMessagesDispatchStatus,
   parseAgentActionBody,
+  resolveOwnedMessageIds,
   toSendTemplateParams,
+  updateOwnedMessagesDispatchStatus,
 } from '@/lib/api/v1/agent';
 import {
   SendMessageError,
@@ -71,11 +73,18 @@ export async function POST(request: Request) {
       }
 
       case 'SEND_REPLY': {
-        const conv = await loadScopedConversation(
-          ctx.supabase,
-          ctx.accountId,
-          action.conversation_id,
-        );
+        const [conv, ownedMessageIds] = await Promise.all([
+          loadScopedConversation(
+            ctx.supabase,
+            ctx.accountId,
+            action.conversation_id,
+          ),
+          resolveOwnedMessageIds(
+            ctx.supabase,
+            ctx.accountId,
+            action.mark_done_message_ids,
+          ),
+        ]);
         if (!conv) {
           return fail('not_found', 'Conversation not found', 404);
         }
@@ -112,10 +121,9 @@ export async function POST(request: Request) {
               },
         );
 
-        const markedDoneIds = await markMessagesDispatchStatus(
+        const markedDoneIds = await updateOwnedMessagesDispatchStatus(
           ctx.supabase,
-          ctx.accountId,
-          action.mark_done_message_ids,
+          ownedMessageIds,
           'done',
         );
 
@@ -129,11 +137,18 @@ export async function POST(request: Request) {
       }
 
       case 'PAUSE_AND_ESCALATE': {
-        const conv = await loadScopedConversation(
-          ctx.supabase,
-          ctx.accountId,
-          action.conversation_id,
-        );
+        const [conv, ownedMessageIds] = await Promise.all([
+          loadScopedConversation(
+            ctx.supabase,
+            ctx.accountId,
+            action.conversation_id,
+          ),
+          resolveOwnedMessageIds(
+            ctx.supabase,
+            ctx.accountId,
+            action.mark_done_message_ids,
+          ),
+        ]);
         if (!conv) {
           return fail('not_found', 'Conversation not found', 404);
         }
@@ -172,10 +187,9 @@ export async function POST(request: Request) {
           whatsappMessageId = sent.whatsappMessageId;
         }
 
-        const markedDoneIds = await markMessagesDispatchStatus(
+        const markedDoneIds = await updateOwnedMessagesDispatchStatus(
           ctx.supabase,
-          ctx.accountId,
-          action.mark_done_message_ids,
+          ownedMessageIds,
           'done',
         );
 
@@ -191,31 +205,109 @@ export async function POST(request: Request) {
       }
 
       case 'CREATE_SERVICE_JOB': {
-        const conv = await loadScopedConversation(
-          ctx.supabase,
-          ctx.accountId,
-          action.conversation_id,
-        );
+        const needsCatalogLookup = !action.job_mode && Boolean(action.catalog_id);
+        const [conv, dupRes, catRes, ownedMessageIds] = await Promise.all([
+          loadScopedConversation(
+            ctx.supabase,
+            ctx.accountId,
+            action.conversation_id,
+          ),
+          // Prevent duplicate bookings when the LLM re-emits CREATE_SERVICE_JOB
+          // for a conversation that already has a non-cancelled overlapping job.
+          ctx.supabase
+            .from('service_jobs')
+            .select('*')
+            .eq('account_id', ctx.accountId)
+            .eq('conversation_id', action.conversation_id)
+            .neq('status', 'cancelled')
+            .lt('window_start', action.window_end)
+            .gt('window_end', action.window_start)
+            .order('created_at', { ascending: false })
+            .limit(1),
+          needsCatalogLookup
+            ? ctx.supabase
+                .from('catalog')
+                .select('job_mode')
+                .eq('id', action.catalog_id!)
+                .eq('account_id', ctx.accountId)
+                .eq('is_active', true)
+                .maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
+          resolveOwnedMessageIds(
+            ctx.supabase,
+            ctx.accountId,
+            action.mark_done_message_ids,
+          ),
+        ]);
+
         if (!conv) {
           return fail('not_found', 'Conversation not found', 404);
         }
+        if (conv.ai_autoreply_disabled) {
+          return conflict(
+            'AI_PAUSED',
+            'AI auto-reply is paused for this conversation',
+          );
+        }
+
+        if (dupRes.error) {
+          console.error('[api/v1/agent/action] duplicate job check error:', dupRes.error);
+          return fail('internal', 'Failed to check existing service jobs', 500);
+        }
+
+        const existingJob = dupRes.data?.[0] ?? null;
+        if (existingJob) {
+          let confirmationSent = false;
+          let messageId: string | null = null;
+          let whatsappMessageId: string | null = null;
+          if (
+            action.confirmation_text &&
+            isWindowOpen24h(conv.last_inbound_at)
+          ) {
+            const sent = await sendMessageToConversation(
+              ctx.supabase,
+              ctx.accountId,
+              {
+                conversationId: conv.id,
+                messageType: 'text',
+                contentText: action.confirmation_text,
+                aiGenerated: true,
+              },
+            );
+            confirmationSent = true;
+            messageId = sent.messageId;
+            whatsappMessageId = sent.whatsappMessageId;
+          }
+
+          const markedDoneIds = await updateOwnedMessagesDispatchStatus(
+            ctx.supabase,
+            ownedMessageIds,
+            'done',
+          );
+
+          return ok(
+            {
+              action: action.action,
+              job: existingJob,
+              deduplicated: true,
+              confirmation_sent: confirmationSent,
+              message_id: messageId,
+              whatsapp_message_id: whatsappMessageId,
+              marked_done_ids: markedDoneIds,
+            },
+            200,
+          );
+        }
 
         let jobMode = action.job_mode;
-        if (!jobMode && action.catalog_id) {
-          const { data: catRow, error: catErr } = await ctx.supabase
-            .from('catalog')
-            .select('job_mode')
-            .eq('id', action.catalog_id)
-            .eq('account_id', ctx.accountId)
-            .eq('is_active', true)
-            .maybeSingle();
-          if (catErr) {
+        if (needsCatalogLookup) {
+          if (catRes.error) {
             return fail('internal', 'Failed to load catalog item', 500);
           }
-          if (!catRow) {
+          if (!catRes.data) {
             return fail('not_found', 'Active catalog item not found', 404);
           }
-          jobMode = catRow.job_mode as 'dispatch' | 'site_survey';
+          jobMode = catRes.data.job_mode as 'dispatch' | 'site_survey';
         }
         jobMode = jobMode ?? 'dispatch';
 
@@ -295,10 +387,9 @@ export async function POST(request: Request) {
           whatsappMessageId = sent.whatsappMessageId;
         }
 
-        const markedDoneIds = await markMessagesDispatchStatus(
+        const markedDoneIds = await updateOwnedMessagesDispatchStatus(
           ctx.supabase,
-          ctx.accountId,
-          action.mark_done_message_ids,
+          ownedMessageIds,
           'done',
         );
 

@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     conversation: null as Record<string, unknown> | null,
     catalogRow: null as Record<string, unknown> | null,
     serviceJobRow: null as Record<string, unknown> | null,
+    existingServiceJobs: [] as Array<Record<string, unknown>>,
     serviceJobUpdateResult: { id: 'job-1' } as Record<string, unknown> | null,
     ownedMessageIds: [] as string[],
     rpcResult: { ok: true, job: { id: 'job-1' } } as Record<string, unknown>,
@@ -43,7 +44,12 @@ function makeSupabase() {
           return chain;
         },
         eq: () => chain,
+        neq: () => chain,
+        lt: () => chain,
+        gt: () => chain,
         in: () => chain,
+        order: () => chain,
+        limit: () => chain,
         maybeSingle: () => {
           if (mode === 'update' && table === 'service_jobs') {
             return Promise.resolve({
@@ -66,6 +72,12 @@ function makeSupabase() {
           if (mode === 'select' && table === 'messages') {
             return resolve({
               data: h.state.ownedMessageIds.map((id) => ({ id })),
+              error: null,
+            });
+          }
+          if (mode === 'select' && table === 'service_jobs') {
+            return resolve({
+              data: h.state.existingServiceJobs,
               error: null,
             });
           }
@@ -118,6 +130,7 @@ beforeEach(() => {
     conversation: { id: CONV_ID, last_inbound_at: recentInbound },
   };
   h.state.serviceJobUpdateResult = { id: JOB_ID };
+  h.state.existingServiceJobs = [];
   h.state.ownedMessageIds = [MSG_ID];
   h.state.rpcResult = { ok: true, job: { id: JOB_ID, status: 'scheduled' } };
   h.state.rpcCalls = [];
@@ -302,6 +315,66 @@ describe('POST /api/v1/agent/action', () => {
       table: 'messages',
       payload: { ai_dispatch_status: 'done' },
     });
+  });
+
+  it('CREATE_SERVICE_JOB deduplicates when an overlapping non-cancelled job already exists on the conversation', async () => {
+    const existing = {
+      id: JOB_ID,
+      conversation_id: CONV_ID,
+      status: 'scheduled',
+      window_start: '2026-12-09T04:30:00Z',
+      window_end: '2026-12-09T06:30:00Z',
+    };
+    h.state.existingServiceJobs = [existing];
+
+    const res = await postJson({
+      action: 'CREATE_SERVICE_JOB',
+      conversation_id: CONV_ID,
+      catalog_id: CATALOG_ID,
+      window_start: '2026-12-09T04:30:00Z',
+      window_end: '2026-12-09T06:30:00Z',
+      address_text: '12 MG Road',
+      pincode: '560001',
+      confirmation_text: 'Your booking is already confirmed for 10:00-12:00.',
+      mark_done_message_ids: [MSG_ID],
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.deduplicated).toBe(true);
+    expect(body.data.job).toEqual(existing);
+    expect(body.data.confirmation_sent).toBe(true);
+    expect(body.data.marked_done_ids).toEqual([MSG_ID]);
+    expect(h.state.rpcCalls).toHaveLength(0);
+    expect(h.sendMessageToConversation).toHaveBeenCalledTimes(1);
+    expect(h.state.updates).toContainEqual({
+      table: 'messages',
+      payload: { ai_dispatch_status: 'done' },
+    });
+  });
+
+  it('CREATE_SERVICE_JOB returns 409 AI_PAUSED before deduplication when ai_autoreply_disabled is true', async () => {
+    h.state.conversation!.ai_autoreply_disabled = true;
+    h.state.existingServiceJobs = [{ id: JOB_ID, status: 'scheduled' }];
+
+    const res = await postJson({
+      action: 'CREATE_SERVICE_JOB',
+      conversation_id: CONV_ID,
+      catalog_id: CATALOG_ID,
+      window_start: '2026-12-09T04:30:00Z',
+      window_end: '2026-12-09T06:30:00Z',
+      address_text: '12 MG Road',
+      pincode: '560001',
+      confirmation_text: 'Should not send',
+      mark_done_message_ids: [MSG_ID],
+    });
+
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(body.error).toBe('AI_PAUSED');
+    expect(h.state.rpcCalls).toHaveLength(0);
+    expect(h.sendMessageToConversation).not.toHaveBeenCalled();
+    expect(h.state.updates).toHaveLength(0);
   });
 
   it('MARK_REMINDER_SENT rejects already-sent jobs (409) and enforces 24h rule before marking sent', async () => {

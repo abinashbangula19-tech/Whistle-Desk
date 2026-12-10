@@ -1,0 +1,55 @@
+{
+  "template_name": "Real Estate Agency — Site Visits & Tours",
+  "vertical": "real_estate",
+  "service_pincodes": [
+    "769001",
+    "769002",
+    "769004",
+    "769008",
+    "769012",
+    "769015"
+  ],
+  "working_hours": {
+    "timezone": "Asia/Kolkata",
+    "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    "windows": [
+      "10:00-12:00",
+      "12:00-14:00",
+      "15:00-17:00",
+      "17:00-19:00"
+    ],
+    "max_jobs_per_window": 3
+  },
+  "catalog": [
+    {
+      "name": "2BHK/3BHK Site Visit",
+      "description": "Guided residential apartment walkthrough covering floor plan, carpet area, amenities, and pricing.",
+      "job_mode": "site_survey",
+      "visiting_or_base_fee": 0,
+      "fee_waived_on_service": true,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": null,
+      "is_active": true
+    },
+    {
+      "name": "Rental Property Tour",
+      "description": "On-site tour of furnished or semi-furnished rental flats/houses with deposit & lease terms review.",
+      "job_mode": "site_survey",
+      "visiting_or_base_fee": 0,
+      "fee_waived_on_service": true,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": null,
+      "is_active": true
+    },
+    {
+      "name": "Commercial Space Inspection",
+      "description": "On-site inspection for offices, retail shops, or showrooms including frontage, power load, and parking.",
+      "job_mode": "site_survey",
+      "visiting_or_base_fee": 0,
+      "fee_waived_on_service": true,
+      "requires_bill_or_photo": false,
+      "repeat_cycle_days": null,
+      "is_active": true
+    }
+  ]
+}

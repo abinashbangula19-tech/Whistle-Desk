@@ -441,15 +441,13 @@ export function parseAgentActionBody(raw: unknown): ParseActionResult {
 }
 
 /**
- * Update `messages.ai_dispatch_status` strictly for rows belonging to
- * `accountId` (verified via an inner join on `conversations.account_id`).
- * Returns the UUIDs actually updated.
+ * Verify ownership of `messageIds` for `accountId` via `conversations!inner`.
+ * Safe to run in parallel with other pre-flight reads before any mutation.
  */
-export async function markMessagesDispatchStatus(
+export async function resolveOwnedMessageIds(
   db: SupabaseClient,
   accountId: string,
   messageIds: readonly string[] | undefined,
-  status: Extract<AiDispatchStatus, 'processing' | 'done' | 'skipped'>,
 ): Promise<string[]> {
   if (!messageIds || messageIds.length === 0) return [];
   const uniqueIds = [...new Set(messageIds.filter((id) => isUuid(id)))];
@@ -465,17 +463,42 @@ export async function markMessagesDispatchStatus(
     throw new Error(`Failed to verify message ownership: ${lookupErr.message}`);
   }
 
-  const ownedIds = (ownedRows ?? []).map((r) => r.id as string);
+  return (ownedRows ?? []).map((r) => r.id as string);
+}
+
+/**
+ * Update `messages.ai_dispatch_status` for pre-verified `ownedIds`.
+ */
+export async function updateOwnedMessagesDispatchStatus(
+  db: SupabaseClient,
+  ownedIds: readonly string[],
+  status: Extract<AiDispatchStatus, 'processing' | 'done' | 'skipped'>,
+): Promise<string[]> {
   if (ownedIds.length === 0) return [];
 
   const { error: updateErr } = await db
     .from('messages')
     .update({ ai_dispatch_status: status })
-    .in('id', ownedIds);
+    .in('id', [...ownedIds]);
 
   if (updateErr) {
     throw new Error(`Failed to update dispatch status: ${updateErr.message}`);
   }
 
-  return ownedIds;
+  return [...ownedIds];
+}
+
+/**
+ * Update `messages.ai_dispatch_status` strictly for rows belonging to
+ * `accountId` (verified via an inner join on `conversations.account_id`).
+ * Returns the UUIDs actually updated.
+ */
+export async function markMessagesDispatchStatus(
+  db: SupabaseClient,
+  accountId: string,
+  messageIds: readonly string[] | undefined,
+  status: Extract<AiDispatchStatus, 'processing' | 'done' | 'skipped'>,
+): Promise<string[]> {
+  const ownedIds = await resolveOwnedMessageIds(db, accountId, messageIds);
+  return updateOwnedMessagesDispatchStatus(db, ownedIds, status);
 }

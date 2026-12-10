@@ -29,61 +29,62 @@ export async function GET(request: Request) {
       return fail('not_found', 'Conversation not found', 404);
     }
 
-    const { data: convRow, error: convErr } = await ctx.supabase
-      .from('conversations')
-      .select(
-        'id, contact_id, ai_autoreply_disabled, ai_handoff_summary, last_inbound_at, contact:contacts(id, name, phone, email, company, wa_username)',
-      )
-      .eq('id', conversationId)
-      .eq('account_id', ctx.accountId)
-      .maybeSingle();
-
-    if (convErr) {
-      console.error('[api/v1/agent/context] conversation error:', convErr);
-      return fail('internal', 'Failed to load conversation context', 500);
-    }
-    if (!convRow) {
-      return fail('not_found', 'Conversation not found', 404);
-    }
-
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const horizonIso = new Date(
       nowMs + BOOKING_HORIZON_DAYS * 24 * 60 * 60 * 1000,
     ).toISOString();
 
-    const [messagesRes, accountRes, catalogRes, jobsRes] = await Promise.all([
-      ctx.supabase
-        .from('messages')
-        .select(
-          'id, message_id, sender_type, content_type, content_text, media_url, media_type, ai_dispatch_status, created_at',
-        )
-        .eq('conversation_id', conversationId)
-        .order('created_at', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(RECENT_MESSAGE_LIMIT),
-      ctx.supabase
-        .from('accounts')
-        .select('service_pincodes, working_hours')
-        .eq('id', ctx.accountId)
-        .single(),
-      ctx.supabase
-        .from('catalog')
-        .select(
-          'id, name, description, job_mode, visiting_or_base_fee, fee_waived_on_service, requires_bill_or_photo, repeat_cycle_days',
-        )
-        .eq('account_id', ctx.accountId)
-        .eq('is_active', true)
-        .order('name', { ascending: true }),
-      ctx.supabase
-        .from('service_jobs')
-        .select('window_start, window_end')
-        .eq('account_id', ctx.accountId)
-        .neq('status', 'cancelled')
-        .gte('window_start', nowIso)
-        .lt('window_start', horizonIso)
-        .order('window_start', { ascending: true }),
-    ]);
+    const [convRes, messagesRes, accountRes, catalogRes, jobsRes] =
+      await Promise.all([
+        ctx.supabase
+          .from('conversations')
+          .select(
+            'id, contact_id, ai_autoreply_disabled, ai_handoff_summary, last_inbound_at, contact:contacts(id, name, phone, email, company, wa_username)',
+          )
+          .eq('id', conversationId)
+          .eq('account_id', ctx.accountId)
+          .maybeSingle(),
+        ctx.supabase
+          .from('messages')
+          .select(
+            'id, message_id, sender_type, content_type, content_text, media_url, media_type, ai_dispatch_status, created_at',
+          )
+          .eq('conversation_id', conversationId)
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .limit(RECENT_MESSAGE_LIMIT),
+        ctx.supabase
+          .from('accounts')
+          .select('service_pincodes, working_hours')
+          .eq('id', ctx.accountId)
+          .single(),
+        ctx.supabase
+          .from('catalog')
+          .select(
+            'id, name, description, job_mode, visiting_or_base_fee, fee_waived_on_service, requires_bill_or_photo, repeat_cycle_days',
+          )
+          .eq('account_id', ctx.accountId)
+          .eq('is_active', true)
+          .order('name', { ascending: true }),
+        ctx.supabase
+          .from('service_jobs')
+          .select('window_start, window_end')
+          .eq('account_id', ctx.accountId)
+          .neq('status', 'cancelled')
+          .gte('window_start', nowIso)
+          .lt('window_start', horizonIso)
+          .order('window_start', { ascending: true }),
+      ]);
+
+    if (convRes.error) {
+      console.error('[api/v1/agent/context] conversation error:', convRes.error);
+      return fail('internal', 'Failed to load conversation context', 500);
+    }
+    const convRow = convRes.data;
+    if (!convRow) {
+      return fail('not_found', 'Conversation not found', 404);
+    }
 
     if (
       messagesRes.error ||

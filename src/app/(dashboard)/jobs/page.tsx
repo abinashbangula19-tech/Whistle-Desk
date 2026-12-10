@@ -1,7 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Loader2, Plus, RefreshCw } from 'lucide-react';
+import {
+  BellRing,
+  Bot,
+  CalendarCheck2,
+  CalendarClock,
+  Loader2,
+  Plus,
+  RefreshCw,
+  UserRoundCheck,
+} from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -58,6 +67,15 @@ interface ContactOption {
   phone: string;
 }
 
+interface JobsMetrics {
+  window_days: number;
+  auto_booked_jobs: number;
+  auto_booked_value_inr: number;
+  ai_replies_sent: number;
+  lifecycle_nudges_sent: number;
+  human_escalations: number;
+}
+
 const RANGE_OPTIONS: { value: JobsRange; label: string }[] = [
   { value: 'today', label: 'Today' },
   { value: 'tomorrow', label: 'Tomorrow' },
@@ -96,6 +114,8 @@ export default function JobsPage() {
   const [workingHours, setWorkingHours] = useState<WorkingHours | null>(null);
   const [servicePincodes, setServicePincodes] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [metrics, setMetrics] = useState<JobsMetrics | null>(null);
+  const [metricsLoading, setMetricsLoading] = useState(true);
   const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
   const [techDrafts, setTechDrafts] = useState<Record<string, string>>({});
 
@@ -154,9 +174,28 @@ export default function JobsPage() {
     }
   }, [range, statusFilter]);
 
+  const loadMetrics = useCallback(async () => {
+    setMetricsLoading(true);
+    try {
+      const res = await fetch('/api/jobs/metrics', { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data && typeof data === 'object') {
+        setMetrics(data as JobsMetrics);
+      }
+    } catch {
+      // Non-blocking summary strip; keep table usable even if metrics fail.
+    } finally {
+      setMetricsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadJobs();
   }, [loadJobs]);
+
+  useEffect(() => {
+    void loadMetrics();
+  }, [loadMetrics]);
 
   const loadModalOptions = useCallback(async () => {
     if (!accountId) return;
@@ -226,6 +265,7 @@ export default function JobsPage() {
         ...prev,
         [jobId]: updated.assigned_tech_name ?? '',
       }));
+      void loadMetrics();
       return true;
     } catch {
       toast.error('Network error updating job');
@@ -302,7 +342,7 @@ export default function JobsPage() {
 
       toast.success('Service job scheduled');
       setModalOpen(false);
-      await loadJobs();
+      await Promise.all([loadJobs(), loadMetrics()]);
     } catch {
       setFormError('Network error scheduling job');
     } finally {
@@ -330,7 +370,10 @@ export default function JobsPage() {
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void loadJobs()}
+            onClick={() => {
+              void loadJobs();
+              void loadMetrics();
+            }}
             disabled={loading}
           >
             <RefreshCw
@@ -349,6 +392,102 @@ export default function JobsPage() {
             Add Manual Job
           </GatedButton>
         </div>
+      </div>
+
+      {/* Owner ROI & Automation Summary Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-muted-foreground">
+                Auto-Booked Jobs
+              </p>
+              <p className="text-2xl font-bold tracking-tight text-foreground">
+                {metricsLoading && !metrics
+                  ? '—'
+                  : (metrics?.auto_booked_jobs ?? 0)}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                {metrics && metrics.auto_booked_value_inr > 0
+                  ? `₹${metrics.auto_booked_value_inr.toLocaleString('en-IN')} quoted · ${metrics.window_days}d`
+                  : `WhatsApp AI · last ${metrics?.window_days ?? 30}d`}
+              </p>
+            </div>
+            <div className="rounded-md bg-emerald-500/10 p-2 text-emerald-500">
+              <CalendarCheck2 className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-muted-foreground">
+                AI Replies Sent
+              </p>
+              <p className="text-2xl font-bold tracking-tight text-foreground">
+                {metricsLoading && !metrics
+                  ? '—'
+                  : (metrics?.ai_replies_sent ?? 0)}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Automated WhatsApp · {metrics?.window_days ?? 30}d
+              </p>
+            </div>
+            <div className="rounded-md bg-primary/10 p-2 text-primary">
+              <Bot className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-muted-foreground">
+                Lifecycle Nudges Sent
+              </p>
+              <p className="text-2xl font-bold tracking-tight text-foreground">
+                {metricsLoading && !metrics
+                  ? '—'
+                  : (metrics?.lifecycle_nudges_sent ?? 0)}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Reminders &amp; follow-ups · {metrics?.window_days ?? 30}d
+              </p>
+            </div>
+            <div className="rounded-md bg-sky-500/10 p-2 text-sky-500">
+              <BellRing className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-muted-foreground">
+                Human Escalations
+              </p>
+              <p
+                className={cn(
+                  'text-2xl font-bold tracking-tight',
+                  (metrics?.human_escalations ?? 0) > 0
+                    ? 'text-amber-500'
+                    : 'text-foreground',
+                )}
+              >
+                {metricsLoading && !metrics
+                  ? '—'
+                  : (metrics?.human_escalations ?? 0)}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Paused conversations (AI off)
+              </p>
+            </div>
+            <div className="rounded-md bg-amber-500/10 p-2 text-amber-500">
+              <UserRoundCheck className="h-4 w-4" />
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Filter bar */}

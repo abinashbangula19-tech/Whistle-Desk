@@ -1,0 +1,570 @@
+{
+  "name": "Whistle-Desk WF1 - Dual-Gate AC & RO Engine",
+  "nodes": [
+    {
+      "id": "1341c500-d5a4-4d9a-b6e6-16a75082edd5",
+      "name": "Webhook Inbound",
+      "webhookId": "82ac264e-d8b5-4823-8cec-9201c3427e83",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "whistle-inbound",
+        "options": {
+          "rawBody": true
+        }
+      }
+    },
+    {
+      "id": "330732a4-de24-417b-8497-d8dd1f35c590",
+      "name": "Parse & Prep Signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst headers = item.json.headers || {};\nlet rawBody = '';\ntry {\n  const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n  if (buf && buf.length > 0) rawBody = buf.toString('utf8');\n} catch (e) {}\nif (!rawBody && typeof item.json.rawBody === 'string') {\n  rawBody = item.json.rawBody;\n}\nif (!rawBody) {\n  rawBody = typeof item.json.body === 'string' ? item.json.body : JSON.stringify(item.json.body || {});\n}\nlet payload = {};\ntry {\n  payload = typeof item.json.body === 'object' && item.json.body !== null ? item.json.body : JSON.parse(rawBody);\n} catch (e) {\n  payload = {};\n}\nconst sigHeader = String(headers['x-wacrm-signature'] || headers['X-Wacrm-Signature'] || '');\nconst parts = {};\nfor (const kv of sigHeader.split(',')) {\n  const idx = kv.indexOf('=');\n  if (idx > 0) parts[kv.slice(0, idx).trim()] = kv.slice(idx + 1).trim();\n}\nconst ts = Number(parts.t);\nconst v1 = String(parts.v1 || '').toLowerCase();\nconst nowSec = Math.floor(Date.now() / 1000);\nconst sigTsValid = Number.isFinite(ts) && v1.length === 64 && Math.abs(nowSec - ts) <= 300;\nconst data = payload.data || {};\nconst convId = String(data.conversation_id || '');\nconst msgId = String(data.whatsapp_message_id || '');\nconst uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nconst shouldProcess = payload.event === 'message.received' && uuidRe.test(convId) && msgId.length > 0 && data.ai_autoreply_disabled !== true;\nreturn [{\n  json: {\n    signed_input: `${parts.t || ''}.${rawBody}`,\n    sig_v1: v1,\n    sig_ts_valid: sigTsValid,\n    should_process: shouldProcess,\n    conversation_id: convId,\n    whatsapp_message_id: msgId,\n    content_type: String(data.content_type || 'text'),\n    text: String(data.text || '')\n  }\n}];"
+      }
+    },
+    {
+      "id": "2273eaa3-eded-4337-9a89-6fb6e13d7a8f",
+      "name": "Compute HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        464,
+        128
+      ],
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signed_input }}",
+        "dataPropertyName": "computed_hmac",
+        "secret": "REPLACE_WITH_WEBHOOK_SECRET"
+      }
+    },
+    {
+      "id": "071e085d-8daf-4f12-ba13-018a73c645a2",
+      "name": "Filter Valid Inbound",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const j = $input.first().json;\nconst computed = String(j.computed_hmac || '').toLowerCase();\nif (!j.should_process || !j.sig_ts_valid || computed !== j.sig_v1) {\n  return [];\n}\nreturn [{\n  json: {\n    conversation_id: j.conversation_id,\n    whatsapp_message_id: j.whatsapp_message_id,\n    content_type: j.content_type,\n    text: j.text\n  }\n}];"
+      }
+    },
+    {
+      "id": "b393eb1c-2067-44c5-8211-96c4e7f28e59",
+      "name": "Debounce Upsert",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        896,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO whistle_debounce (conversation_id, latest_message_id, updated_at) VALUES ($1, $2, now()) ON CONFLICT (conversation_id) DO UPDATE SET latest_message_id = EXCLUDED.latest_message_id, updated_at = now() RETURNING conversation_id, latest_message_id;",
+        "options": {
+          "queryReplacement": "={{ [$json.conversation_id, $json.whatsapp_message_id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "W1Nrci8ty5anLnZ7",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "c618e121-8953-4a39-9b0c-bc06a3deab5d",
+      "name": "Wait 5s Debounce",
+      "webhookId": "680e8153-be7e-4332-bc27-21867fcbf96c",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        128
+      ],
+      "parameters": {
+        "amount": 2,
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "debc3199-18ef-41a7-9d11-ef7cf47cbf37",
+      "name": "Debounce Check",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1344,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT conversation_id, latest_message_id FROM whistle_debounce WHERE conversation_id = $1;",
+        "options": {
+          "queryReplacement": "={{ [$('Filter Valid Inbound').first().json.conversation_id] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "W1Nrci8ty5anLnZ7",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "id": "89739a54-aed4-4592-aa2f-b87bb0a84d54",
+      "name": "Is Latest Message?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const row = $input.first().json;\nconst orig = $('Filter Valid Inbound').first().json;\nif (!row || row.latest_message_id !== orig.whatsapp_message_id) {\n  return [];\n}\nreturn [{ json: { conversation_id: orig.conversation_id, whatsapp_message_id: orig.whatsapp_message_id } }];"
+      }
+    },
+    {
+      "id": "8f46fc9c-327d-4d91-b2d0-a89b3c2f68a6",
+      "name": "Fetch Agent Context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1776,
+        128
+      ],
+      "parameters": {
+        "url": "=http://10.254.254.1:3000/api/v1/agent/context?conversation_id={{ $json.conversation_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rE7eIn2QrFoMPQk3",
+          "name": "Whistle-Desk Agent API"
+        }
+      }
+    },
+    {
+      "id": "0c18dd61-ff3b-4423-8714-21b96040f2e9",
+      "name": "Prepare Entry Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst ctx = raw.data || raw;\nconst conv = ctx.conversation || {};\nif (!conv.id || conv.ai_autoreply_disabled || !conv.window_open_24h) {\n  return [];\n}\nconst msgs = Array.isArray(ctx.messages) ? ctx.messages : [];\nconst pending = msgs.filter(m => m.direction === 'inbound' && (m.ai_dispatch_status === 'pending' || m.ai_dispatch_status === null));\nif (pending.length === 0) {\n  return [];\n}\nconst pendingIds = pending.map(m => m.id);\nconst latestInbound = pending.map(m => {\n  const txt = (m.content_text || '').trim();\n  return m.content_type && m.content_type !== 'text' ? `[${m.content_type}] ${txt}`.trim() : txt;\n}).filter(Boolean).join('\\n');\nconst transcript = msgs.slice(-12).map(m => {\n  const who = m.direction === 'inbound' ? 'Customer' : 'Business';\n  const txt = (m.content_text || '').trim() || `[${m.content_type || 'media'}]`;\n  return `${who}: ${txt}`;\n}).join('\\n');\nconst entryGateBody = {\n  model: 'gemini-decision-1',\n  input: `Recent conversation:\\n${transcript}\\n\\nLatest customer message(s):\\n${latestInbound}`,\n  questions: {\n    is_ack_only: {\n      type: 'noul',\n      instructions: 'Is the customer latest message ONLY a brief acknowledgment, thank you, thumbs-up, or ok/ji/haan with no question and no service or booking request?'\n    },\n    wants_human_or_angry: {\n      type: 'noul',\n      instructions: 'Is the customer explicitly asking for a human/manager/call, expressing anger or refund complaint, or reporting a safety hazard (fire, electric shock, gas leak, flooding)?'\n    },\n    needs_non_text_review: {\n      type: 'noul',\n      instructions: 'Did the customer send a photo, audio, video, or document without enough text for a text-only assistant to answer safely?'\n    }\n  }\n};\nreturn [{\n  json: {\n    conversation_id: conv.id,\n    pending_ids: pendingIds,\n    latest_inbound: latestInbound,\n    transcript,\n    contact: ctx.contact || {},\n    account_config: ctx.account_config || {},\n    catalog: ctx.catalog || [],\n    booked_windows: ctx.booked_windows || [],\n    entry_gate_body: entryGateBody\n  }\n}];"
+      }
+    },
+    {
+      "id": "c8e98f15-5b09-4e44-a000-ba81cf2fed3d",
+      "name": "Entry Gate (gemini-decision-1)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2224,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/decisions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.entry_gate_body) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LiFvKTjfoEJU47IE",
+          "name": "Gemini API Key"
+        }
+      }
+    },
+    {
+      "id": "bdb27609-3d4f-48b9-913f-a386066ab8a4",
+      "name": "Route Entry Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2448,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const gate = $input.first().json;\nconst prep = $('Prepare Entry Gate').first().json;\nconst ans = gate.answers || {};\nconst ack = Number(ans.is_ack_only?.noul || 0);\nconst escalate = Number(ans.wants_human_or_angry?.noul || 0);\nconst media = Number(ans.needs_non_text_review?.noul || 0);\n\nif (escalate >= 0.65) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'PAUSE_AND_ESCALATE',\n        conversation_id: prep.conversation_id,\n        handoff_summary: `Entry Gate escalated (score ${escalate.toFixed(2)}): ${prep.latest_inbound.slice(0, 200)}`,\n        optional_reply_text: 'Main aapko abhi hamare team member se connect kar raha hoon. Woh jaldi aapko call ya message karenge.',\n        mark_done_message_ids: prep.pending_ids\n      }\n    }\n  }];\n}\n\nif (ack >= 0.75) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'MARK_DISPATCH_STATUS',\n        message_ids: prep.pending_ids,\n        status: 'skipped'\n      }\n    }\n  }];\n}\n\nif (media >= 0.75) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'PAUSE_AND_ESCALATE',\n        conversation_id: prep.conversation_id,\n        handoff_summary: `Customer sent media needing human review: ${prep.latest_inbound.slice(0, 200)}`,\n        optional_reply_text: 'Aapka message mil gaya hai. Hamare technician/team member isse dekh kar jaldi reply karenge.',\n        mark_done_message_ids: prep.pending_ids\n      }\n    }\n  }];\n}\n\nconst nowIst = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });\nconst sysPrompt = [\n  'You are the WhatsApp booking coordinator for a local Indian AC & Water Purifier (RO) installation and service business.',\n  `Current IST time: ${nowIst} (UTC+05:30).`,\n  'Rules:',\n  '1. Match the customer language (English or natural Roman Hinglish). Keep WhatsApp replies short (1-3 crisp lines).',\n  '2. ONLY quote prices and services present in catalog JSON. Never invent prices or discounts.',\n  '3. If service_pincodes is non-empty and customer gives a pincode not in the list, politely inform them you do not serve that pincode yet.',\n  \"4. Use action_type CREATE_SERVICE_JOB ONLY when BOTH: (a) the customer's LATEST inbound message (latest_inbound) explicitly requests or confirms a NEW booking that has NOT already been confirmed in the transcript, AND (b) you have ALL of: full address_text, valid 6-digit pincode, future window_start and window_end (ISO-8601 with +05:30 offset, within working_hours, avoiding busy booked_windows), and equipment_summary. If any detail is missing, use SEND_REPLY and ask only for the missing details.\",\n  '5. Simple greetings (Hloo, Hi, Hello, Hey) or follow-up questions after a booking has already been confirmed in the transcript MUST use SEND_REPLY — never use CREATE_SERVICE_JOB again for an already-confirmed booking.',\n  '6. Use PAUSE_AND_ESCALATE for warranty disputes, commercial bulk quotes, refunds, or explicit human requests.',\n  'Return STRICT valid JSON only (no markdown fences, no commentary) with keys: action_type (SEND_REPLY | CREATE_SERVICE_JOB | PAUSE_AND_ESCALATE), reply_text (string), handoff_summary (string or null), job (null or { catalog_id (uuid or null), job_mode (dispatch or site_survey), window_start, window_end, address_text, pincode, equipment_summary, notes }).'\n].join('\\n');\n\nconst userPayload = JSON.stringify({\n  contact: prep.contact,\n  account_config: prep.account_config,\n  catalog: prep.catalog,\n  booked_windows: prep.booked_windows,\n  latest_inbound: prep.latest_inbound,\n  transcript: prep.transcript\n});\n\nconst workerBody = {\n  model: 'qwen/qwen3.8-omni-flash',\n  temperature: 0.2,\n  reasoning: { enabled: false },\n  messages: [\n    { role: 'system', content: sysPrompt },\n    { role: 'user', content: userPayload }\n  ]\n};\nif (true) {\n  workerBody.response_format = { type: 'json_object' };\n}\n\nreturn [{\n  json: {\n    route: 'WORKER',\n    worker_body: workerBody\n  }\n}];"
+      }
+    },
+    {
+      "id": "7bb1c6b1-9fba-4baf-a25b-d73829ac34f4",
+      "name": "Needs Worker LLM?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2656,
+        128
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-worker-route",
+              "leftValue": "={{ $json.route }}",
+              "rightValue": "WORKER",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d0397305-4f08-4eb2-9eb2-cd6f8b671827",
+      "name": "Worker LLM (OpenRouter)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2896,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "HTTP-Referer",
+              "value": "https://whistle-desk.local"
+            },
+            {
+              "name": "X-Title",
+              "value": "Whistle-Desk"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.worker_body) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "taCkBfSht8BMqRV5",
+          "name": "OpenRouter API"
+        }
+      }
+    },
+    {
+      "id": "2e4de043-edb0-4bae-b368-52237b5aba9d",
+      "name": "Parse Worker & Prep Exit Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const resp = $input.first().json;\nconst prep = $('Prepare Entry Gate').first().json;\nlet rawText = String(resp.choices?.[0]?.message?.content || '').trim();\nrawText = rawText.replace(/^```json\\s*/i, '').replace(/^```\\s*/i, '').replace(/```$/i, '').trim();\nlet parsed = null;\ntry {\n  parsed = JSON.parse(rawText);\n} catch (e) {\n  parsed = null;\n}\nconst uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nlet fallbackEscalate = false;\nlet draftPayload = null;\nlet draftReply = '';\n\nif (!parsed || typeof parsed !== 'object') {\n  fallbackEscalate = true;\n  draftReply = 'Hamare team member jaldi aapko reply karenge.';\n  draftPayload = {\n    action: 'PAUSE_AND_ESCALATE',\n    conversation_id: prep.conversation_id,\n    handoff_summary: 'Worker LLM returned non-JSON output; escalated safely.',\n    optional_reply_text: draftReply,\n    mark_done_message_ids: prep.pending_ids\n  };\n} else {\n  const actionType = String(parsed.action_type || 'SEND_REPLY');\n  draftReply = String(parsed.reply_text || '').trim() || 'Dhanyavaad, kripya apna address aur pincode share karein.';\n  if (actionType === 'PAUSE_AND_ESCALATE') {\n    draftPayload = {\n      action: 'PAUSE_AND_ESCALATE',\n      conversation_id: prep.conversation_id,\n      handoff_summary: String(parsed.handoff_summary || 'Escalated by Worker LLM').trim(),\n      optional_reply_text: draftReply,\n      mark_done_message_ids: prep.pending_ids\n    };\n  } else if (actionType === 'CREATE_SERVICE_JOB' && parsed.job && typeof parsed.job === 'object') {\n    const j = parsed.job;\n    const wsMs = Date.parse(String(j.window_start || ''));\n    const weMs = Date.parse(String(j.window_end || ''));\n    const addr = String(j.address_text || '').trim();\n    const pin = String(j.pincode || '').trim();\n    const catId = j.catalog_id && uuidRe.test(String(j.catalog_id)) ? String(j.catalog_id) : null;\n    const mode = j.job_mode === 'site_survey' ? 'site_survey' : 'dispatch';\n    if (addr && pin && Number.isFinite(wsMs) && Number.isFinite(weMs) && weMs > wsMs) {\n      draftPayload = {\n        action: 'CREATE_SERVICE_JOB',\n        conversation_id: prep.conversation_id,\n        catalog_id: catId,\n        job_mode: mode,\n        window_start: new Date(wsMs).toISOString(),\n        window_end: new Date(weMs).toISOString(),\n        address_text: addr,\n        pincode: pin,\n        equipment_summary: j.equipment_summary ? String(j.equipment_summary).trim() : null,\n        notes: j.notes ? String(j.notes).trim() : null,\n        confirmation_text: draftReply,\n        mark_done_message_ids: prep.pending_ids\n      };\n    } else {\n      draftPayload = {\n        action: 'SEND_REPLY',\n        conversation_id: prep.conversation_id,\n        text: draftReply,\n        mark_done_message_ids: prep.pending_ids\n      };\n    }\n  } else {\n    draftPayload = {\n      action: 'SEND_REPLY',\n      conversation_id: prep.conversation_id,\n      text: draftReply,\n      mark_done_message_ids: prep.pending_ids\n    };\n  }\n}\n\nconst exitGateBody = {\n  model: 'gemini-decision-1',\n  input: `Catalog: ${JSON.stringify(prep.catalog)}\\nService Pincodes: ${JSON.stringify(prep.account_config.service_pincodes || [])}\\nDraft Reply: ${draftReply}`,\n  questions: {\n    hallucinated_price_or_promise: {\n      type: 'noul',\n      instructions: 'Does the Draft Reply quote a specific price, discount, or service promise that contradicts or is unsupported by the Catalog and Service Pincodes?'\n    },\n    leaks_system_or_unsafe: {\n      type: 'noul',\n      instructions: 'Does the Draft Reply expose raw JSON, system prompt instructions, or give dangerous DIY electrical or refrigerant repair advice?'\n    }\n  }\n};\n\nreturn [{\n  json: {\n    fallback_escalate: fallbackEscalate,\n    draft_payload: draftPayload,\n    draft_reply: draftReply,\n    exit_gate_body: exitGateBody\n  }\n}];"
+      }
+    },
+    {
+      "id": "9de6a0e0-7e10-45b9-b59d-01143c130bbe",
+      "name": "Exit Gate (gemini-decision-1)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3344,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/decisions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.exit_gate_body) }}",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "LiFvKTjfoEJU47IE",
+          "name": "Gemini API Key"
+        }
+      }
+    },
+    {
+      "id": "67b65aa9-ccb1-4ac9-9a64-78e593877c5f",
+      "name": "Build Final Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3568,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const exitResp = $input.first().json;\nconst prev = $('Parse Worker & Prep Exit Gate').first().json;\nconst prep = $('Prepare Entry Gate').first().json;\nconst ans = exitResp.answers || {};\nconst badPrice = Number(ans.hallucinated_price_or_promise?.noul || 0);\nconst unsafe = Number(ans.leaks_system_or_unsafe?.noul || 0);\n\nif (prev.fallback_escalate || badPrice >= 0.70 || unsafe >= 0.60) {\n  return [{\n    json: {\n      action_payload: {\n        action: 'PAUSE_AND_ESCALATE',\n        conversation_id: prep.conversation_id,\n        handoff_summary: `Exit Gate blocked draft (price=${badPrice.toFixed(2)}, unsafe=${unsafe.toFixed(2)}). Draft: ${String(prev.draft_reply || '').slice(0, 180)}`,\n        optional_reply_text: 'Main aapki details hamare team member ko bhej raha hoon, woh aapko jaldi exact confirmation denge.',\n        mark_done_message_ids: prep.pending_ids\n      }\n    }\n  }];\n}\n\nreturn [{ json: { action_payload: prev.draft_payload } }];"
+      }
+    },
+    {
+      "id": "0478e337-a245-4db7-8592-9377f5a72f7e",
+      "name": "Execute Agent Action",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3808,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.254.254.1:3000/api/v1/agent/action",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.action_payload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rE7eIn2QrFoMPQk3",
+          "name": "Whistle-Desk Agent API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Inbound": {
+      "main": [
+        [
+          {
+            "node": "Parse & Prep Signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Prep Signature": {
+      "main": [
+        [
+          {
+            "node": "Compute HMAC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute HMAC": {
+      "main": [
+        [
+          {
+            "node": "Filter Valid Inbound",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Valid Inbound": {
+      "main": [
+        [
+          {
+            "node": "Debounce Upsert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Debounce Upsert": {
+      "main": [
+        [
+          {
+            "node": "Wait 5s Debounce",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 5s Debounce": {
+      "main": [
+        [
+          {
+            "node": "Debounce Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Debounce Check": {
+      "main": [
+        [
+          {
+            "node": "Is Latest Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Latest Message?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Agent Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Agent Context": {
+      "main": [
+        [
+          {
+            "node": "Prepare Entry Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Entry Gate": {
+      "main": [
+        [
+          {
+            "node": "Entry Gate (gemini-decision-1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Entry Gate (gemini-decision-1)": {
+      "main": [
+        [
+          {
+            "node": "Route Entry Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Entry Gate": {
+      "main": [
+        [
+          {
+            "node": "Needs Worker LLM?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Worker LLM?": {
+      "main": [
+        [
+          {
+            "node": "Worker LLM (OpenRouter)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Execute Agent Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Worker LLM (OpenRouter)": {
+      "main": [
+        [
+          {
+            "node": "Parse Worker & Prep Exit Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Worker & Prep Exit Gate": {
+      "main": [
+        [
+          {
+            "node": "Exit Gate (gemini-decision-1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Exit Gate (gemini-decision-1)": {
+      "main": [
+        [
+          {
+            "node": "Build Final Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Final Action": {
+      "main": [
+        [
+          {
+            "node": "Execute Agent Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  }
+}

@@ -1,0 +1,127 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { hashApiKey, looksLikeApiKey } from '@/lib/api-keys/keys';
+import {
+  validateServicePincodes,
+  validateWorkingHours,
+} from '@/lib/field-service/schedule';
+import {
+  generateTenantApiKey,
+  parseCliArgs,
+  planCatalogUpsert,
+  validateTenantConfig,
+} from '../../../scripts/onboard-tenant';
+
+function loadTemplate(name: string): unknown {
+  const p = join(process.cwd(), 'scripts', 'templates', name);
+  return JSON.parse(readFileSync(p, 'utf8'));
+}
+
+describe('onboard-tenant templates & helpers', () => {
+  it('validates rourkela-ac-ro.json against both CLI and app field-service validators', () => {
+    const raw = loadTemplate('rourkela-ac-ro.json');
+    const parsed = validateTenantConfig(raw);
+
+    expect(parsed.service_pincodes).toHaveLength(15);
+    expect(parsed.service_pincodes[0]).toBe('769001');
+    expect(parsed.service_pincodes[14]).toBe('769015');
+    expect(parsed.working_hours.timezone).toBe('Asia/Kolkata');
+    expect(parsed.working_hours.days).toEqual([
+      'mon',
+      'tue',
+      'wed',
+      'thu',
+      'fri',
+      'sat',
+    ]);
+    expect(parsed.working_hours.windows[0]).toBe('09:00-11:00');
+    expect(parsed.working_hours.windows.at(-1)).toBe('18:00-20:00');
+    expect(parsed.catalog.map((c) => c.name)).toEqual([
+      'Split/Window AC General Service',
+      'AC Gas Refill',
+      'AC Installation',
+      'RO Filter/Membrane Service',
+      'RO Installation',
+      'New Copper/Alkaline RO Unit Inquiry',
+    ]);
+
+    expect(validateServicePincodes(parsed.service_pincodes)).toEqual({
+      ok: true,
+      value: parsed.service_pincodes,
+    });
+    expect(validateWorkingHours(parsed.working_hours)).toEqual({
+      ok: true,
+      value: parsed.working_hours,
+    });
+  });
+
+  it('validates real-estate-agency.json with all site_survey offerings', () => {
+    const raw = loadTemplate('real-estate-agency.json');
+    const parsed = validateTenantConfig(raw);
+
+    expect(parsed.catalog.map((c) => c.name)).toEqual([
+      '2BHK/3BHK Site Visit',
+      'Rental Property Tour',
+      'Commercial Space Inspection',
+    ]);
+    expect(parsed.catalog.every((c) => c.job_mode === 'site_survey')).toBe(true);
+    expect(validateWorkingHours(parsed.working_hours).ok).toBe(true);
+  });
+
+  it('plans catalog upserts idempotently without creating duplicates on re-run', () => {
+    const parsed = validateTenantConfig(loadTemplate('rourkela-ac-ro.json'));
+    const existing = [
+      { id: 'cat-1', name: 'split/window ac general service' },
+      { id: 'cat-2', name: 'AC Gas Refill' },
+    ];
+
+    const plan = planCatalogUpsert(existing, parsed.catalog);
+    expect(plan.toUpdate.map((u) => u.id)).toEqual(['cat-1', 'cat-2']);
+    expect(plan.toInsert.map((i) => i.name)).toEqual([
+      'AC Installation',
+      'RO Filter/Membrane Service',
+      'RO Installation',
+      'New Copper/Alkaline RO Unit Inquiry',
+    ]);
+
+    const secondRunExisting = [
+      ...existing,
+      ...plan.toInsert.map((i, idx) => ({ id: `new-${idx}`, name: i.name })),
+    ];
+    const secondPlan = planCatalogUpsert(secondRunExisting, parsed.catalog);
+    expect(secondPlan.toInsert).toEqual([]);
+    expect(secondPlan.toUpdate).toHaveLength(parsed.catalog.length);
+  });
+
+  it('generates API keys compatible with src/lib/api-keys/keys.ts', () => {
+    const key = generateTenantApiKey();
+    expect(looksLikeApiKey(key.plaintext)).toBe(true);
+    expect(key.hash).toBe(hashApiKey(key.plaintext));
+    expect(key.prefix).toBe(key.plaintext.slice(0, 'wacrm_live_'.length + 8));
+  });
+
+  it('parses CLI flags and validates required arguments', () => {
+    expect(parseCliArgs(['--help']).help).toBe(true);
+
+    const parsed = parseCliArgs([
+      '--account-id',
+      '80e67342-2091-46f8-833d-a1ab67183953',
+      '--config',
+      'scripts/templates/rourkela-ac-ro.json',
+      '--create-api-key',
+      '--dry-run',
+    ]);
+    expect(parsed).toEqual({
+      help: false,
+      accountId: '80e67342-2091-46f8-833d-a1ab67183953',
+      configPath: 'scripts/templates/rourkela-ac-ro.json',
+      createApiKey: true,
+      keyName: 'Whistle-Desk n8n Agent',
+      dryRun: true,
+    });
+
+    expect(() => parseCliArgs(['--account-id', 'not-a-uuid'])).toThrow();
+  });
+});

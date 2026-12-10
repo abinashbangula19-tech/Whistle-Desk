@@ -1,0 +1,178 @@
+{
+  "name": "Whistle-Desk WF2 - Lifecycle & Reminder Engine",
+  "nodes": [
+    {
+      "id": "wf2-schedule",
+      "name": "Every 15 Mins",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "wf2-fetch-due",
+      "name": "Fetch Lifecycle Due",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://10.254.254.1:3000/api/v1/agent/lifecycle-due",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rE7eIn2QrFoMPQk3",
+          "name": "Whistle-Desk Agent API"
+        }
+      }
+    },
+    {
+      "id": "wf2-build-msgs",
+      "name": "Build Lifecycle Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const raw = $input.first()?.json || {};\nconst payload = raw.data || raw;\nconst candidates = Array.isArray(payload.candidates) ? payload.candidates : [];\nif (candidates.length === 0) {\n  return [{ json: { entity_id: '' } }];\n}\nconst out = [];\nfor (const c of candidates) {\n  const name = (c.contact_name || '').trim() || 'ji';\n  const equip = (c.equipment_summary || '').trim() || 'AC/RO';\n  const slot = (c.slot_ist || '').trim() || 'scheduled';\n  const addr = (c.address_text || '').trim() || 'aapke address par';\n  let message_text = '';\n  if (c.event_type === 'PRE_VISIT_REMINDER') {\n    message_text = `Namaste ${name}, reminder: aapki ${equip} service aaj ${slot} slot ke liye scheduled hai (${addr}). Technician time par pahunchega—kuch change ho toh bata dijiye!`;\n  } else if (c.event_type === 'STALE_LEAD_NUDGE') {\n    message_text = `Namaste ${name}, aapki ${equip} inquiry ke liye slot hold rakha hai. Confirm karne ke liye bas apna area pincode aur preferred time slot share kar dijiye!`;\n  } else if (c.event_type === 'POST_SERVICE_FOLLOWUP') {\n    message_text = `Namaste ${name}, ummeed hai aapki ${equip} service badhiya rahi! 1 se 5 mein feedback zaroor dein. Annual AMC plans ke baare mein jaanna ho toh 'AMC' reply karein.`;\n  } else {\n    continue;\n  }\n  out.push({\n    json: {\n      account_id: c.account_id,\n      event_type: c.event_type,\n      entity_id: c.entity_id,\n      conversation_id: c.conversation_id,\n      message_text,\n    },\n  });\n}\nreturn out.length > 0 ? out : [{ json: { entity_id: '' } }];"
+      }
+    },
+    {
+      "id": "wf2-if-due",
+      "name": "Has Due Items?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-has-entity-id",
+              "leftValue": "={{ $json.entity_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "wf2-send",
+      "name": "Send Lifecycle Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        220
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://10.254.254.1:3000/api/v1/agent/lifecycle-send",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ account_id: $json.account_id, event_type: $json.event_type, entity_id: $json.entity_id, conversation_id: $json.conversation_id, message_text: $json.message_text }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "rE7eIn2QrFoMPQk3",
+          "name": "Whistle-Desk Agent API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Every 15 Mins": {
+      "main": [
+        [
+          {
+            "node": "Fetch Lifecycle Due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Lifecycle Due": {
+      "main": [
+        [
+          {
+            "node": "Build Lifecycle Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Lifecycle Messages": {
+      "main": [
+        [
+          {
+            "node": "Has Due Items?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Due Items?": {
+      "main": [
+        [
+          {
+            "node": "Send Lifecycle Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Kolkata",
+    "executionOrder": "v1"
+  }
+}
