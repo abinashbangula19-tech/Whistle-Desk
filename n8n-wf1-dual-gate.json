@@ -1,5 +1,6 @@
 {
   "name": "Whistle-Desk WF1 - Dual-Gate AC & RO Engine",
+  "activeVersionId": "3190fad2-37fc-4394-9a9c-1f122c5cf2ae",
   "nodes": [
     {
       "id": "1341c500-d5a4-4d9a-b6e6-16a75082edd5",
@@ -83,21 +84,6 @@
           "id": "W1Nrci8ty5anLnZ7",
           "name": "Postgres account"
         }
-      }
-    },
-    {
-      "id": "c618e121-8953-4a39-9b0c-bc06a3deab5d",
-      "name": "Wait 5s Debounce",
-      "webhookId": "680e8153-be7e-4332-bc27-21867fcbf96c",
-      "type": "n8n-nodes-base.wait",
-      "typeVersion": 1.1,
-      "position": [
-        1120,
-        128
-      ],
-      "parameters": {
-        "amount": 2,
-        "unit": "seconds"
       }
     },
     {
@@ -207,7 +193,7 @@
         128
       ],
       "parameters": {
-        "jsCode": "const gate = $input.first().json;\nconst prep = $('Prepare Entry Gate').first().json;\nconst ans = gate.answers || {};\nconst ack = Number(ans.is_ack_only?.noul || 0);\nconst escalate = Number(ans.wants_human_or_angry?.noul || 0);\nconst media = Number(ans.needs_non_text_review?.noul || 0);\n\nif (escalate >= 0.65) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'PAUSE_AND_ESCALATE',\n        conversation_id: prep.conversation_id,\n        handoff_summary: `Entry Gate escalated (score ${escalate.toFixed(2)}): ${prep.latest_inbound.slice(0, 200)}`,\n        optional_reply_text: 'Main aapko abhi hamare team member se connect kar raha hoon. Woh jaldi aapko call ya message karenge.',\n        mark_done_message_ids: prep.pending_ids\n      }\n    }\n  }];\n}\n\nif (ack >= 0.75) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'MARK_DISPATCH_STATUS',\n        message_ids: prep.pending_ids,\n        status: 'skipped'\n      }\n    }\n  }];\n}\n\nif (media >= 0.75) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'PAUSE_AND_ESCALATE',\n        conversation_id: prep.conversation_id,\n        handoff_summary: `Customer sent media needing human review: ${prep.latest_inbound.slice(0, 200)}`,\n        optional_reply_text: 'Aapka message mil gaya hai. Hamare technician/team member isse dekh kar jaldi reply karenge.',\n        mark_done_message_ids: prep.pending_ids\n      }\n    }\n  }];\n}\n\nconst nowIst = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });\nconst sysPrompt = [\n  'You are the WhatsApp booking coordinator for a local Indian AC & Water Purifier (RO) installation and service business.',\n  `Current IST time: ${nowIst} (UTC+05:30).`,\n  'Rules:',\n  '1. Match the customer language (English or natural Roman Hinglish). Keep WhatsApp replies short (1-3 crisp lines).',\n  '2. ONLY quote prices and services present in catalog JSON. Never invent prices or discounts.',\n  '3. If service_pincodes is non-empty and customer gives a pincode not in the list, politely inform them you do not serve that pincode yet.',\n  \"4. Use action_type CREATE_SERVICE_JOB ONLY when BOTH: (a) the customer's LATEST inbound message (latest_inbound) explicitly requests or confirms a NEW booking that has NOT already been confirmed in the transcript, AND (b) you have ALL of: full address_text, valid 6-digit pincode, future window_start and window_end (ISO-8601 with +05:30 offset, within working_hours, avoiding busy booked_windows), and equipment_summary. If any detail is missing, use SEND_REPLY and ask only for the missing details.\",\n  '5. Simple greetings (Hloo, Hi, Hello, Hey) or follow-up questions after a booking has already been confirmed in the transcript MUST use SEND_REPLY — never use CREATE_SERVICE_JOB again for an already-confirmed booking.',\n  '6. Use PAUSE_AND_ESCALATE for warranty disputes, commercial bulk quotes, refunds, or explicit human requests.',\n  'Return STRICT valid JSON only (no markdown fences, no commentary) with keys: action_type (SEND_REPLY | CREATE_SERVICE_JOB | PAUSE_AND_ESCALATE), reply_text (string), handoff_summary (string or null), job (null or { catalog_id (uuid or null), job_mode (dispatch or site_survey), window_start, window_end, address_text, pincode, equipment_summary, notes }).'\n].join('\\n');\n\nconst userPayload = JSON.stringify({\n  contact: prep.contact,\n  account_config: prep.account_config,\n  catalog: prep.catalog,\n  booked_windows: prep.booked_windows,\n  latest_inbound: prep.latest_inbound,\n  transcript: prep.transcript\n});\n\nconst workerBody = {\n  model: 'qwen/qwen3.8-omni-flash',\n  temperature: 0.2,\n  reasoning: { enabled: false },\n  messages: [\n    { role: 'system', content: sysPrompt },\n    { role: 'user', content: userPayload }\n  ]\n};\nif (true) {\n  workerBody.response_format = { type: 'json_object' };\n}\n\nreturn [{\n  json: {\n    route: 'WORKER',\n    worker_body: workerBody\n  }\n}];"
+        "jsCode": "const gate = $input.first().json;\nconst prep = $('Prepare Entry Gate').first().json;\nconst ans = gate.answers || {};\nconst ack = Number(ans.is_ack_only?.noul || 0);\nconst escalate = Number(ans.wants_human_or_angry?.noul || 0);\nconst media = Number(ans.needs_non_text_review?.noul || 0);\n\nif (escalate >= 0.65) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'PAUSE_AND_ESCALATE',\n        conversation_id: prep.conversation_id,\n        handoff_summary: `Entry Gate escalated (score ${escalate.toFixed(2)}): ${prep.latest_inbound.slice(0, 200)}`,\n        optional_reply_text: 'Main aapko abhi hamare team member se connect kar raha hoon. Woh jaldi aapko call ya message karenge.',\n        mark_done_message_ids: prep.pending_ids\n      }\n    }\n  }];\n}\n\nif (ack >= 0.75) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'MARK_DISPATCH_STATUS',\n        message_ids: prep.pending_ids,\n        status: 'skipped'\n      }\n    }\n  }];\n}\n\nif (media >= 0.75) {\n  return [{\n    json: {\n      route: 'DIRECT',\n      action_payload: {\n        action: 'PAUSE_AND_ESCALATE',\n        conversation_id: prep.conversation_id,\n        handoff_summary: `Customer sent media needing human review: ${prep.latest_inbound.slice(0, 200)}`,\n        optional_reply_text: 'Aapka message mil gaya hai. Hamare technician/team member isse dekh kar jaldi reply karenge.',\n        mark_done_message_ids: prep.pending_ids\n      }\n    }\n  }];\n}\n\nconst nowIst = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'full', timeStyle: 'short' });\nconst sysPrompt = [\n  'You are the WhatsApp booking coordinator for a local Indian AC & Water Purifier (RO) installation and service business.',\n  `Current IST time: ${nowIst} (UTC+05:30).`,\n  'Rules:',\n  '1. Match the customer language (English or natural Roman Hinglish). Keep WhatsApp replies short (1-3 crisp lines).',\n  '2. ONLY quote prices and services present in catalog JSON. Never invent prices or discounts.',\n  '3. If service_pincodes is non-empty and customer gives a pincode not in the list, politely inform them you do not serve that pincode yet.',\n  \"4. Use action_type CREATE_SERVICE_JOB ONLY when BOTH: (a) the customer's LATEST inbound message (latest_inbound) explicitly requests or confirms a NEW booking that has NOT already been confirmed in the transcript, AND (b) you have ALL of: full address_text, valid 6-digit pincode, future window_start and window_end (ISO-8601 with +05:30 offset, within working_hours, avoiding busy booked_windows), and equipment_summary. If any detail is missing, use SEND_REPLY and ask only for the missing details.\",\n  '5. Simple greetings (Hloo, Hi, Hello, Hey) or follow-up questions after a booking has already been confirmed in the transcript MUST use SEND_REPLY — never use CREATE_SERVICE_JOB again for an already-confirmed booking.',\n  '6. Use PAUSE_AND_ESCALATE for warranty disputes, commercial bulk quotes, refunds, or explicit human requests.',\n  'Return STRICT valid JSON only (no markdown fences, no commentary) with keys: action_type (SEND_REPLY | CREATE_SERVICE_JOB | PAUSE_AND_ESCALATE), reply_text (string), handoff_summary (string or null), job (null or { catalog_id (uuid or null), job_mode (dispatch or site_survey), window_start, window_end, address_text, pincode, equipment_summary, notes }).'\n].join('\\n');\n\nconst userPayload = JSON.stringify({\n  contact: prep.contact,\n  account_config: prep.account_config,\n  catalog: prep.catalog,\n  booked_windows: prep.booked_windows,\n  latest_inbound: prep.latest_inbound,\n  transcript: prep.transcript\n});\n\nconst workerBody = {\n  model: 'xiaomi/mimo-v2.6-flash-mopd',\n  temperature: 0.2,\n  messages: [\n    { role: 'system', content: sysPrompt },\n    { role: 'user', content: userPayload }\n  ]\n};\nreturn [{\n  json: {\n    route: 'WORKER',\n    worker_body: workerBody\n  }\n}];"
       }
     },
     {
@@ -248,6 +234,9 @@
       "name": "Worker LLM (OpenRouter)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
       "position": [
         2896,
         0
@@ -273,7 +262,9 @@
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json.worker_body) }}",
-        "options": {}
+        "options": {
+          "timeout": 25000
+        }
       },
       "credentials": {
         "httpHeaderAuth": {
@@ -296,13 +287,55 @@
       }
     },
     {
+      "id": "e5e4f7e0-ce78-4da6-9c20-4cc1bdb2435b",
+      "name": "Needs Exit Gate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3328,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-exit-create-job",
+              "leftValue": "={{ $json.draft_payload.action }}",
+              "rightValue": "CREATE_SERVICE_JOB",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-exit-pause-escalate",
+              "leftValue": "={{ $json.draft_payload.action }}",
+              "rightValue": "PAUSE_AND_ESCALATE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      }
+    },
+    {
       "id": "9de6a0e0-7e10-45b9-b59d-01143c130bbe",
       "name": "Exit Gate (gemini-decision-1)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3344,
-        0
+        3568,
+        -80
       ],
       "parameters": {
         "method": "POST",
@@ -327,7 +360,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3568,
+        3808,
         0
       ],
       "parameters": {
@@ -340,7 +373,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3808,
+        4048,
         128
       ],
       "parameters": {
@@ -364,6 +397,20 @@
           "id": "rE7eIn2QrFoMPQk3",
           "name": "Whistle-Desk Agent API"
         }
+      }
+    },
+    {
+      "id": "c618e121-8953-4a39-9b0c-bc06a3deab5d",
+      "name": "Wait 2s Debounce",
+      "webhookId": "680e8153-be7e-4332-bc27-21867fcbf96c",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        128
+      ],
+      "parameters": {
+        "amount": 2
       }
     }
   ],
@@ -416,18 +463,7 @@
       "main": [
         [
           {
-            "node": "Wait 5s Debounce",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Wait 5s Debounce": {
-      "main": [
-        [
-          {
-            "node": "Debounce Check",
+            "node": "Wait 2s Debounce",
             "type": "main",
             "index": 0
           }
@@ -533,7 +569,7 @@
       "main": [
         [
           {
-            "node": "Exit Gate (gemini-decision-1)",
+            "node": "Needs Exit Gate?",
             "type": "main",
             "index": 0
           }
@@ -556,6 +592,35 @@
         [
           {
             "node": "Execute Agent Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 2s Debounce": {
+      "main": [
+        [
+          {
+            "node": "Debounce Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Exit Gate?": {
+      "main": [
+        [
+          {
+            "node": "Exit Gate (gemini-decision-1)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Final Action",
             "type": "main",
             "index": 0
           }
