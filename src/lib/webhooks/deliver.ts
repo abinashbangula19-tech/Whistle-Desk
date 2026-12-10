@@ -33,6 +33,9 @@ export const DELIVERY_TIMEOUT_MS = 5000;
 /** Auto-disable an endpoint after this many consecutive failures. */
 export const MAX_CONSECUTIVE_FAILURES = 15;
 
+const ENDPOINTS_CACHE_TTL_MS = 60_000;
+const endpointsCache = new Map<string, { rows: EndpointRow[]; expiresAt: number }>();
+
 interface EndpointRow {
   id: string;
   url: string;
@@ -50,14 +53,39 @@ export async function dispatchWebhookEvent(
   data: unknown
 ): Promise<void> {
   try {
-    const { data: rows, error } = await db
-      .from('webhook_endpoints')
-      .select('id, url, secret')
-      .eq('account_id', accountId)
-      .eq('is_active', true)
-      .contains('events', [event]);
+    const cacheKey = `${accountId}:${event}`;
+    const useCache = process.env.NODE_ENV !== 'test';
+    const nowMs = Date.now();
+    let endpointRows: EndpointRow[] | null = null;
 
-    if (error || !rows || rows.length === 0) return;
+    if (useCache) {
+      const cached = endpointsCache.get(cacheKey);
+      if (cached && cached.expiresAt > nowMs) {
+        endpointRows = cached.rows;
+      } else if (cached) {
+        endpointsCache.delete(cacheKey);
+      }
+    }
+
+    if (!endpointRows) {
+      const { data: rows, error } = await db
+        .from('webhook_endpoints')
+        .select('id, url, secret')
+        .eq('account_id', accountId)
+        .eq('is_active', true)
+        .contains('events', [event]);
+
+      if (error || !rows) return;
+      endpointRows = rows as EndpointRow[];
+      if (useCache) {
+        endpointsCache.set(cacheKey, {
+          rows: endpointRows,
+          expiresAt: nowMs + ENDPOINTS_CACHE_TTL_MS,
+        });
+      }
+    }
+
+    if (endpointRows.length === 0) return;
 
     // Sign the exact bytes we send so a receiver can recompute the
     // HMAC over the raw request body. `id` is a per-delivery uuid the
@@ -73,8 +101,8 @@ export async function dispatchWebhookEvent(
     const tsSeconds = Math.floor(Date.now() / 1000);
 
     await Promise.allSettled(
-      (rows as EndpointRow[]).map((row) =>
-        deliverOne(db, row, event, payload, tsSeconds)
+      endpointRows.map((row) =>
+        deliverOne(db, accountId, row, event, payload, tsSeconds)
       )
     );
   } catch (err) {
@@ -85,11 +113,15 @@ export async function dispatchWebhookEvent(
 
 async function deliverOne(
   db: SupabaseClient,
+  accountId: string,
   row: EndpointRow,
   event: WebhookEvent,
   payload: string,
   tsSeconds: number
 ): Promise<void> {
+  const evictCache = () => {
+    endpointsCache.delete(`${accountId}:${event}`);
+  };
   // SSRF guard: refuse to POST to a host that resolves to a private /
   // loopback / link-local address (unless explicitly opted in via
   // WEBHOOK_ALLOWED_PRIVATE_HOSTS). Counts as a failure so a
@@ -100,6 +132,7 @@ async function deliverOne(
     }))
   ) {
     console.warn('[webhooks] refusing non-public delivery target for', row.id);
+    evictCache();
     await recordFailure(db, row);
     return;
   }
@@ -111,6 +144,7 @@ async function deliverOne(
     // A row whose secret can't be decrypted can never produce a valid
     // signature — count it as a failure so it eventually auto-disables.
     console.error('[webhooks] secret decrypt failed for', row.id, err);
+    evictCache();
     await recordFailure(db, row);
     return;
   }
@@ -143,6 +177,7 @@ async function deliverOne(
       `[webhooks] delivery to ${row.id} failed:`,
       err instanceof Error ? err.message : err
     );
+    evictCache();
     await recordFailure(db, row);
   }
 }

@@ -74,6 +74,17 @@ export class SendMessageError extends Error {
   }
 }
 
+export interface PreloadedConversation {
+  id: string;
+  contact: Record<string, unknown> | null;
+}
+
+export interface PreloadedWhatsappConfig {
+  id: string;
+  phone_number_id: string;
+  access_token: string;
+}
+
 export interface SendMessageParams {
   conversationId: string;
   messageType: string;
@@ -92,6 +103,12 @@ export interface SendMessageParams {
   senderId?: string | null;
   /** Marks outbound message as AI-generated (`sender_type: 'bot'`, `ai_generated: true`). */
   aiGenerated?: boolean;
+  /** Optional preloaded conversation + contact to skip redundant DB read. */
+  preloadedConversation?: PreloadedConversation | null;
+  /** Optional preloaded whatsapp_config row to skip redundant DB read. */
+  preloadedConfig?: PreloadedWhatsappConfig | null;
+  /** Optional post-send DB callback run concurrently after Meta send succeeds. */
+  onPostSend?: () => Promise<void>;
 }
 
 export interface SendMessageResult {
@@ -99,6 +116,12 @@ export interface SendMessageResult {
   messageId: string;
   /** Meta's `wamid` for the delivered message. */
   whatsappMessageId: string;
+  /** Stage timings in milliseconds for performance observability. */
+  timings?: {
+    dbReadMs: number;
+    metaSendMs: number;
+    dbWriteMs: number;
+  };
 }
 
 /**
@@ -207,6 +230,9 @@ export async function sendMessageToConversation(
     interactivePayload,
     replyToMessageId,
     aiGenerated,
+    preloadedConversation,
+    preloadedConfig,
+    onPostSend,
   } = params;
 
   if (!conversationId) {
@@ -226,19 +252,57 @@ export async function sendMessageToConversation(
   });
 
   const isMediaKind = (MEDIA_KINDS as readonly string[]).includes(messageType);
+  const dbReadStartMs = Date.now();
 
-  // Conversation + contact, account-scoped.
-  const { data: conversation, error: convError } = await db
-    .from('conversations')
-    .select('*, contact:contacts(*)')
-    .eq('id', conversationId)
-    .eq('account_id', accountId)
-    .single();
+  // Parallelize all independent pre-send DB lookups (skipping any rows the caller preloaded).
+  // Evaluate `conversations` first so synchronous DB stubs fail on `conversations` as expected.
+  const convPromise = preloadedConversation?.contact
+    ? Promise.resolve({ data: preloadedConversation, error: null })
+    : db
+        .from('conversations')
+        .select('*, contact:contacts(*)')
+        .eq('id', conversationId)
+        .eq('account_id', accountId)
+        .single();
 
-  if (convError || !conversation) {
+  const configPromise = preloadedConfig
+    ? Promise.resolve({ data: preloadedConfig, error: null })
+    : db
+        .from('whatsapp_config')
+        .select('*')
+        .eq('account_id', accountId)
+        .single();
+
+  const parentPromise = replyToMessageId
+    ? db
+        .from('messages')
+        .select('message_id, conversation_id')
+        .eq('id', replyToMessageId)
+        .eq('conversation_id', conversationId)
+        .maybeSingle()
+    : Promise.resolve({ data: null, error: null });
+
+  const templatePromise =
+    messageType === 'template' && templateName
+      ? resolveTemplateRow(db, accountId, templateName, templateLanguage)
+      : Promise.resolve(null);
+
+  const [convRes, configRes, parentRes, resolvedTemplate] = await Promise.all([
+    convPromise,
+    configPromise,
+    parentPromise,
+    templatePromise,
+  ]);
+  const dbReadMs = Date.now() - dbReadStartMs;
+
+  if (convRes.error || !convRes.data) {
     throw new SendMessageError('not_found', 'Conversation not found', 404);
   }
-
+  const conversation = convRes.data as {
+    id: string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    contact: any;
+  };
   const contact = conversation.contact;
 
   // A contact is addressable by phone number OR by business-scoped user
@@ -261,20 +325,18 @@ export async function sendMessageToConversation(
   const hasValidPhone = resolvedTarget.isPhone;
   const sanitizedPhone = hasValidPhone ? sendTarget : '';
 
-  // WhatsApp config, account-scoped.
-  const { data: config, error: configError } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .single();
-
-  if (configError || !config) {
+  if (configRes.error || !configRes.data) {
     throw new SendMessageError(
       'whatsapp_not_configured',
       'WhatsApp not configured. Please set up your WhatsApp integration first.',
       400
     );
   }
+  const config = configRes.data as {
+    id: string;
+    phone_number_id: string;
+    access_token: string;
+  };
 
   const accessToken = decrypt(config.access_token);
 
@@ -299,26 +361,19 @@ export async function sendMessageToConversation(
   // messages they can't see by guessing UUIDs.
   let contextMessageId: string | undefined;
   if (replyToMessageId) {
-    const { data: parent, error: parentError } = await db
-      .from('messages')
-      .select('message_id, conversation_id')
-      .eq('id', replyToMessageId)
-      .eq('conversation_id', conversationId)
-      .maybeSingle();
-
-    if (parentError || !parent) {
+    if (parentRes.error || !parentRes.data) {
       throw new SendMessageError(
         'bad_request',
         'reply_to_message_id not found in this conversation',
         400
       );
     }
-    if (!parent.message_id) {
+    if (!parentRes.data.message_id) {
       console.warn(
         '[send-message] reply target has no Meta message_id; sending without context'
       );
     } else {
-      contextMessageId = parent.message_id;
+      contextMessageId = parentRes.data.message_id;
     }
   }
 
@@ -328,22 +383,16 @@ export async function sendMessageToConversation(
   // a row (see resolveTemplateRow).
   let templateRow: MessageTemplate | null = null;
   let sendLanguage = templateLanguage || 'en_US';
-  if (messageType === 'template' && templateName) {
-    const resolved = await resolveTemplateRow(
-      db,
-      accountId,
-      templateName,
-      templateLanguage
-    );
-    if (resolved.malformed) {
+  if (resolvedTemplate) {
+    if (resolvedTemplate.malformed) {
       throw new SendMessageError(
         'template_malformed',
         'Template row is malformed locally — run "Sync from Meta" in Settings to repair it.',
         500
       );
     }
-    templateRow = resolved.row;
-    sendLanguage = resolved.language;
+    templateRow = resolvedTemplate.row;
+    sendLanguage = resolvedTemplate.language;
   }
 
   const attempt = async (phone: string): Promise<string> => {
@@ -415,6 +464,7 @@ export async function sendMessageToConversation(
   // Send via Meta — retry across phone-number variants if Meta rejects
   // with "recipient not in allowed list"; persist a working variant
   // back to the contact so the next send goes straight through.
+  const metaSendStartMs = Date.now();
   let waMessageId = '';
   let workingPhone = sendTarget;
   try {
@@ -448,16 +498,7 @@ export async function sendMessageToConversation(
     console.error('[send-message] Meta send failed for all variants:', message);
     throw new SendMessageError('meta_error', `Meta API error: ${message}`, 502);
   }
-
-  if (hasValidPhone && workingPhone !== sanitizedPhone) {
-    console.log(
-      `[send-message] Auto-corrected contact phone: ${sanitizedPhone} → ${workingPhone}`
-    );
-    await db
-      .from('contacts')
-      .update({ phone: workingPhone })
-      .eq('id', contact.id);
-  }
+  const metaSendMs = Date.now() - metaSendStartMs;
 
   // Persist the sent message. Field names MUST match the messages
   // schema (see 001_initial_schema.sql).
@@ -480,76 +521,109 @@ export async function sendMessageToConversation(
           )
         : (contentText ?? null);
 
-  const { data: messageRecord, error: msgError } = await db
-    .from('messages')
-    .insert({
-      conversation_id: conversationId,
-      sender_type: aiGenerated ? 'bot' : 'agent',
-      sender_id: senderId ?? null,
-      content_type: messageType,
-      content_text: persistedText,
-      media_url:
-        messageType === 'template'
-          ? templateHeaderMediaUrl(templateRow, templateMessageParams)
-          : mediaUrl || null,
-      template_name: templateName || null,
-      interactive_payload:
-        messageType === 'interactive' ? interactivePayload : null,
-      message_id: waMessageId,
-      status: 'sent',
-      reply_to_message_id: replyToMessageId || null,
-      ...(aiGenerated ? { ai_generated: true } : {}),
-    })
-    .select()
-    .single();
-
-  if (msgError) {
-    console.error('[send-message] error inserting sent message:', msgError);
-    throw new SendMessageError(
-      'db_error',
-      `Message sent to Meta but failed to save to DB: ${msgError.message}`,
-      500
-    );
-  }
-
-  await applyPendingMessageStatuses(supabaseAdmin(), accountId, waMessageId);
-
   const lastMessageText =
     messageType === 'interactive'
       ? interactivePayloadPreviewText(interactivePayload!)
       : persistedText || `[${messageType}]`;
 
-  await db
-    .from('conversations')
-    .update({
-      last_message_text: lastMessageText,
-      last_message_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', conversationId);
+  const nowIso = new Date().toISOString();
+  const dbWriteStartMs = Date.now();
 
-  // Pause any active Flow run for this contact — the agent stepping in
-  // is the strongest "yield, human is here" signal. Best-effort.
-  try {
-    const { error: pauseErr } = await supabaseAdmin()
-      .from('flow_runs')
-      .update({
-        status: 'paused_by_agent',
-        ended_at: new Date().toISOString(),
-        end_reason: 'agent_replied',
+  const insertAndSyncMessage = async () => {
+    const { data: messageRecord, error: msgError } = await db
+      .from('messages')
+      .insert({
+        conversation_id: conversationId,
+        sender_type: aiGenerated ? 'bot' : 'agent',
+        sender_id: senderId ?? null,
+        content_type: messageType,
+        content_text: persistedText,
+        media_url:
+          messageType === 'template'
+            ? templateHeaderMediaUrl(templateRow, templateMessageParams)
+            : mediaUrl || null,
+        template_name: templateName || null,
+        interactive_payload:
+          messageType === 'interactive' ? interactivePayload : null,
+        message_id: waMessageId,
+        status: 'sent',
+        reply_to_message_id: replyToMessageId || null,
+        ...(aiGenerated ? { ai_generated: true } : {}),
       })
-      .eq('account_id', accountId)
-      .eq('contact_id', contact.id)
-      .eq('status', 'active');
-    if (pauseErr) {
-      console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
-    }
-  } catch (err) {
-    console.error(
-      '[flows] pause-on-agent-send threw:',
-      err instanceof Error ? err.message : err
-    );
-  }
+      .select()
+      .single();
 
-  return { messageId: messageRecord.id, whatsappMessageId: waMessageId };
+    if (msgError) {
+      console.error('[send-message] error inserting sent message:', msgError);
+      throw new SendMessageError(
+        'db_error',
+        `Message sent to Meta but failed to save to DB: ${msgError.message}`,
+        500
+      );
+    }
+
+    await applyPendingMessageStatuses(supabaseAdmin(), accountId, waMessageId);
+    return messageRecord as { id: string };
+  };
+
+  const pauseActiveFlowRuns = async () => {
+    // Pause any active Flow run for this contact — the agent stepping in
+    // is the strongest "yield, human is here" signal. Best-effort.
+    try {
+      const { error: pauseErr } = await supabaseAdmin()
+        .from('flow_runs')
+        .update({
+          status: 'paused_by_agent',
+          ended_at: nowIso,
+          end_reason: 'agent_replied',
+        })
+        .eq('account_id', accountId)
+        .eq('contact_id', contact.id)
+        .eq('status', 'active');
+      if (pauseErr) {
+        console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
+      }
+    } catch (err) {
+      console.error(
+        '[flows] pause-on-agent-send threw:',
+        err instanceof Error ? err.message : err
+      );
+    }
+  };
+
+  const updateContactPhoneIfNeeded =
+    hasValidPhone && workingPhone !== sanitizedPhone
+      ? (() => {
+          console.log(
+            `[send-message] Auto-corrected contact phone: ${sanitizedPhone} → ${workingPhone}`
+          );
+          return db
+            .from('contacts')
+            .update({ phone: workingPhone })
+            .eq('id', contact.id);
+        })()
+      : Promise.resolve();
+
+  const [messageRecord] = await Promise.all([
+    insertAndSyncMessage(),
+    db
+      .from('conversations')
+      .update({
+        last_message_text: lastMessageText,
+        last_message_at: nowIso,
+        updated_at: nowIso,
+      })
+      .eq('id', conversationId),
+    pauseActiveFlowRuns(),
+    updateContactPhoneIfNeeded,
+    onPostSend ? onPostSend() : Promise.resolve(),
+  ]);
+
+  const dbWriteMs = Date.now() - dbWriteStartMs;
+
+  return {
+    messageId: messageRecord.id,
+    whatsappMessageId: waMessageId,
+    timings: { dbReadMs, metaSendMs, dbWriteMs },
+  };
 }

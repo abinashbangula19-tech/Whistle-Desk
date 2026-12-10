@@ -20,6 +20,7 @@ import {
 import {
   SendMessageError,
   sendMessageToConversation,
+  type PreloadedWhatsappConfig,
 } from '@/lib/whatsapp/send-message';
 
 interface ScopedConversation {
@@ -27,6 +28,7 @@ interface ScopedConversation {
   contact_id: string;
   ai_autoreply_disabled: boolean;
   last_inbound_at: string | null;
+  contact?: Record<string, unknown> | null;
 }
 
 async function loadScopedConversation(
@@ -36,7 +38,7 @@ async function loadScopedConversation(
 ): Promise<ScopedConversation | null> {
   const { data, error } = await supabase
     .from('conversations')
-    .select('id, contact_id, ai_autoreply_disabled, last_inbound_at')
+    .select('id, contact_id, ai_autoreply_disabled, last_inbound_at, contact:contacts(*)')
     .eq('id', conversationId)
     .eq('account_id', accountId)
     .maybeSingle();
@@ -46,9 +48,45 @@ async function loadScopedConversation(
   return (data as ScopedConversation | null) ?? null;
 }
 
+async function loadWhatsappConfig(
+  supabase: Awaited<ReturnType<typeof requireApiKey>>['supabase'],
+  accountId: string,
+): Promise<PreloadedWhatsappConfig | null> {
+  try {
+    const { data, error } = await supabase
+      .from('whatsapp_config')
+      .select('id, phone_number_id, access_token')
+      .eq('account_id', accountId)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as Partial<PreloadedWhatsappConfig>;
+    if (!row.id || !row.phone_number_id || !row.access_token) return null;
+    return row as PreloadedWhatsappConfig;
+  } catch {
+    return null;
+  }
+}
+
+function logPerf(
+  action: string,
+  metrics: {
+    authMs: number;
+    dbReadMs: number;
+    metaSendMs: number;
+    dbWriteMs: number;
+    totalMs: number;
+  },
+) {
+  console.info(
+    `[perf:agent-action] action=${action} auth_ms=${metrics.authMs} db_read_ms=${metrics.dbReadMs} meta_send_ms=${metrics.metaSendMs} db_write_ms=${metrics.dbWriteMs} total_ms=${metrics.totalMs}`,
+  );
+}
+
 export async function POST(request: Request) {
+  const reqStartMs = Date.now();
   try {
     const ctx = await requireApiKey(request, 'messages:send');
+    const authMs = Date.now() - reqStartMs;
     const rawBody = await request.json().catch(() => null);
     const parsed = parseAgentActionBody(rawBody);
     if (!parsed.ok) {
@@ -59,12 +97,21 @@ export async function POST(request: Request) {
 
     switch (action.action) {
       case 'MARK_DISPATCH_STATUS': {
+        const writeStartMs = Date.now();
         const updatedIds = await markMessagesDispatchStatus(
           ctx.supabase,
           ctx.accountId,
           action.message_ids,
           action.status,
         );
+        const dbWriteMs = Date.now() - writeStartMs;
+        logPerf(action.action, {
+          authMs,
+          dbReadMs: 0,
+          metaSendMs: 0,
+          dbWriteMs,
+          totalMs: Date.now() - reqStartMs,
+        });
         return ok({
           action: action.action,
           status: action.status,
@@ -73,18 +120,22 @@ export async function POST(request: Request) {
       }
 
       case 'SEND_REPLY': {
-        const [conv, ownedMessageIds] = await Promise.all([
+        const readStartMs = Date.now();
+        const [conv, whatsappConfig, ownedMessageIds] = await Promise.all([
           loadScopedConversation(
             ctx.supabase,
             ctx.accountId,
             action.conversation_id,
           ),
+          loadWhatsappConfig(ctx.supabase, ctx.accountId),
           resolveOwnedMessageIds(
             ctx.supabase,
             ctx.accountId,
             action.mark_done_message_ids,
           ),
         ]);
+        const preflightReadMs = Date.now() - readStartMs;
+
         if (!conv) {
           return fail('not_found', 'Conversation not found', 404);
         }
@@ -103,6 +154,20 @@ export async function POST(request: Request) {
           );
         }
 
+        let markedDoneIds: string[] = [];
+        let markedDoneRan = false;
+        const onPostSend =
+          ownedMessageIds.length > 0
+            ? async () => {
+                markedDoneRan = true;
+                markedDoneIds = await updateOwnedMessagesDispatchStatus(
+                  ctx.supabase,
+                  ownedMessageIds,
+                  'done',
+                );
+              }
+            : undefined;
+
         const result = await sendMessageToConversation(
           ctx.supabase,
           ctx.accountId,
@@ -112,20 +177,43 @@ export async function POST(request: Request) {
                 messageType: 'template',
                 ...toSendTemplateParams(action.template),
                 aiGenerated: true,
+                ...(conv.contact
+                  ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                  : {}),
+                ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                ...(onPostSend ? { onPostSend } : {}),
               }
             : {
                 conversationId: conv.id,
                 messageType: 'text',
                 contentText: action.text!,
                 aiGenerated: true,
+                ...(conv.contact
+                  ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                  : {}),
+                ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                ...(onPostSend ? { onPostSend } : {}),
               },
         );
 
-        const markedDoneIds = await updateOwnedMessagesDispatchStatus(
-          ctx.supabase,
-          ownedMessageIds,
-          'done',
-        );
+        let fallbackWriteMs = 0;
+        if (!markedDoneRan && ownedMessageIds.length > 0) {
+          const fallbackStartMs = Date.now();
+          markedDoneIds = await updateOwnedMessagesDispatchStatus(
+            ctx.supabase,
+            ownedMessageIds,
+            'done',
+          );
+          fallbackWriteMs = Date.now() - fallbackStartMs;
+        }
+
+        logPerf(action.action, {
+          authMs,
+          dbReadMs: preflightReadMs + (result.timings?.dbReadMs ?? 0),
+          metaSendMs: result.timings?.metaSendMs ?? 0,
+          dbWriteMs: (result.timings?.dbWriteMs ?? 0) + fallbackWriteMs,
+          totalMs: Date.now() - reqStartMs,
+        });
 
         return ok({
           action: action.action,
@@ -137,23 +225,48 @@ export async function POST(request: Request) {
       }
 
       case 'PAUSE_AND_ESCALATE': {
-        const [conv, ownedMessageIds] = await Promise.all([
+        const readStartMs = Date.now();
+        const willSendReply = Boolean(action.optional_reply_text);
+        const [conv, whatsappConfig, ownedMessageIds] = await Promise.all([
           loadScopedConversation(
             ctx.supabase,
             ctx.accountId,
             action.conversation_id,
           ),
+          willSendReply
+            ? loadWhatsappConfig(ctx.supabase, ctx.accountId)
+            : Promise.resolve(null),
           resolveOwnedMessageIds(
             ctx.supabase,
             ctx.accountId,
             action.mark_done_message_ids,
           ),
         ]);
+        const preflightReadMs = Date.now() - readStartMs;
+
         if (!conv) {
           return fail('not_found', 'Conversation not found', 404);
         }
 
-        const { error: pauseErr } = await ctx.supabase
+        const shouldSendReply =
+          Boolean(action.optional_reply_text) &&
+          isWindowOpen24h(conv.last_inbound_at);
+
+        let markedDoneIds: string[] = [];
+        let markedDoneRan = false;
+        const onPostSend =
+          ownedMessageIds.length > 0
+            ? async () => {
+                markedDoneRan = true;
+                markedDoneIds = await updateOwnedMessagesDispatchStatus(
+                  ctx.supabase,
+                  ownedMessageIds,
+                  'done',
+                );
+              }
+            : undefined;
+
+        const pausePromise = ctx.supabase
           .from('conversations')
           .update({
             ai_autoreply_disabled: true,
@@ -162,36 +275,68 @@ export async function POST(request: Request) {
           .eq('id', conv.id)
           .eq('account_id', ctx.accountId);
 
-        if (pauseErr) {
-          console.error('[api/v1/agent/action] pause error:', pauseErr);
-          return fail('internal', 'Failed to pause conversation', 500);
-        }
-
         let messageId: string | null = null;
         let whatsappMessageId: string | null = null;
-        if (
-          action.optional_reply_text &&
-          isWindowOpen24h(conv.last_inbound_at)
-        ) {
-          const sent = await sendMessageToConversation(
-            ctx.supabase,
-            ctx.accountId,
-            {
+        let sendTimings:
+          | { dbReadMs: number; metaSendMs: number; dbWriteMs: number }
+          | undefined;
+
+        const writeStartMs = Date.now();
+        if (shouldSendReply) {
+          const [pauseRes, sent] = await Promise.all([
+            pausePromise,
+            sendMessageToConversation(ctx.supabase, ctx.accountId, {
               conversationId: conv.id,
               messageType: 'text',
-              contentText: action.optional_reply_text,
+              contentText: action.optional_reply_text!,
               aiGenerated: true,
-            },
-          );
+              ...(conv.contact
+                ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                : {}),
+              ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+              ...(onPostSend ? { onPostSend } : {}),
+            }),
+          ]);
+          if (pauseRes.error) {
+            console.error('[api/v1/agent/action] pause error:', pauseRes.error);
+            return fail('internal', 'Failed to pause conversation', 500);
+          }
           messageId = sent.messageId;
           whatsappMessageId = sent.whatsappMessageId;
+          sendTimings = sent.timings;
+          if (!markedDoneRan && ownedMessageIds.length > 0) {
+            markedDoneIds = await updateOwnedMessagesDispatchStatus(
+              ctx.supabase,
+              ownedMessageIds,
+              'done',
+            );
+          }
+        } else {
+          const [pauseRes, doneIds] = await Promise.all([
+            pausePromise,
+            ownedMessageIds.length > 0
+              ? updateOwnedMessagesDispatchStatus(
+                  ctx.supabase,
+                  ownedMessageIds,
+                  'done',
+                )
+              : Promise.resolve([]),
+          ]);
+          if (pauseRes.error) {
+            console.error('[api/v1/agent/action] pause error:', pauseRes.error);
+            return fail('internal', 'Failed to pause conversation', 500);
+          }
+          markedDoneIds = doneIds;
         }
+        const totalWriteElapsedMs = Date.now() - writeStartMs;
 
-        const markedDoneIds = await updateOwnedMessagesDispatchStatus(
-          ctx.supabase,
-          ownedMessageIds,
-          'done',
-        );
+        logPerf(action.action, {
+          authMs,
+          dbReadMs: preflightReadMs + (sendTimings?.dbReadMs ?? 0),
+          metaSendMs: sendTimings?.metaSendMs ?? 0,
+          dbWriteMs: sendTimings?.dbWriteMs ?? totalWriteElapsedMs,
+          totalMs: Date.now() - reqStartMs,
+        });
 
         return ok({
           action: action.action,
@@ -205,40 +350,46 @@ export async function POST(request: Request) {
       }
 
       case 'CREATE_SERVICE_JOB': {
+        const readStartMs = Date.now();
         const needsCatalogLookup = !action.job_mode && Boolean(action.catalog_id);
-        const [conv, dupRes, catRes, ownedMessageIds] = await Promise.all([
-          loadScopedConversation(
-            ctx.supabase,
-            ctx.accountId,
-            action.conversation_id,
-          ),
-          // Prevent duplicate bookings when the LLM re-emits CREATE_SERVICE_JOB
-          // for a conversation that already has a non-cancelled overlapping job.
-          ctx.supabase
-            .from('service_jobs')
-            .select('*')
-            .eq('account_id', ctx.accountId)
-            .eq('conversation_id', action.conversation_id)
-            .neq('status', 'cancelled')
-            .lt('window_start', action.window_end)
-            .gt('window_end', action.window_start)
-            .order('created_at', { ascending: false })
-            .limit(1),
-          needsCatalogLookup
-            ? ctx.supabase
-                .from('catalog')
-                .select('job_mode')
-                .eq('id', action.catalog_id!)
-                .eq('account_id', ctx.accountId)
-                .eq('is_active', true)
-                .maybeSingle()
-            : Promise.resolve({ data: null, error: null }),
-          resolveOwnedMessageIds(
-            ctx.supabase,
-            ctx.accountId,
-            action.mark_done_message_ids,
-          ),
-        ]);
+        const [conv, whatsappConfig, dupRes, catRes, ownedMessageIds] =
+          await Promise.all([
+            loadScopedConversation(
+              ctx.supabase,
+              ctx.accountId,
+              action.conversation_id,
+            ),
+            action.confirmation_text
+              ? loadWhatsappConfig(ctx.supabase, ctx.accountId)
+              : Promise.resolve(null),
+            // Prevent duplicate bookings when the LLM re-emits CREATE_SERVICE_JOB
+            // for a conversation that already has a non-cancelled overlapping job.
+            ctx.supabase
+              .from('service_jobs')
+              .select('*')
+              .eq('account_id', ctx.accountId)
+              .eq('conversation_id', action.conversation_id)
+              .neq('status', 'cancelled')
+              .lt('window_start', action.window_end)
+              .gt('window_end', action.window_start)
+              .order('created_at', { ascending: false })
+              .limit(1),
+            needsCatalogLookup
+              ? ctx.supabase
+                  .from('catalog')
+                  .select('job_mode')
+                  .eq('id', action.catalog_id!)
+                  .eq('account_id', ctx.accountId)
+                  .eq('is_active', true)
+                  .maybeSingle()
+              : Promise.resolve({ data: null, error: null }),
+            resolveOwnedMessageIds(
+              ctx.supabase,
+              ctx.accountId,
+              action.mark_done_message_ids,
+            ),
+          ]);
+        const preflightReadMs = Date.now() - readStartMs;
 
         if (!conv) {
           return fail('not_found', 'Conversation not found', 404);
@@ -255,11 +406,29 @@ export async function POST(request: Request) {
           return fail('internal', 'Failed to check existing service jobs', 500);
         }
 
+        let markedDoneIds: string[] = [];
+        let markedDoneRan = false;
+        const onPostSend =
+          ownedMessageIds.length > 0
+            ? async () => {
+                markedDoneRan = true;
+                markedDoneIds = await updateOwnedMessagesDispatchStatus(
+                  ctx.supabase,
+                  ownedMessageIds,
+                  'done',
+                );
+              }
+            : undefined;
+
         const existingJob = dupRes.data?.[0] ?? null;
         if (existingJob) {
           let confirmationSent = false;
           let messageId: string | null = null;
           let whatsappMessageId: string | null = null;
+          let sendTimings:
+            | { dbReadMs: number; metaSendMs: number; dbWriteMs: number }
+            | undefined;
+          const postStartMs = Date.now();
           if (
             action.confirmation_text &&
             isWindowOpen24h(conv.last_inbound_at)
@@ -272,18 +441,34 @@ export async function POST(request: Request) {
                 messageType: 'text',
                 contentText: action.confirmation_text,
                 aiGenerated: true,
+                ...(conv.contact
+                  ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                  : {}),
+                ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                ...(onPostSend ? { onPostSend } : {}),
               },
             );
             confirmationSent = true;
             messageId = sent.messageId;
             whatsappMessageId = sent.whatsappMessageId;
+            sendTimings = sent.timings;
           }
 
-          const markedDoneIds = await updateOwnedMessagesDispatchStatus(
-            ctx.supabase,
-            ownedMessageIds,
-            'done',
-          );
+          if (!markedDoneRan && ownedMessageIds.length > 0) {
+            markedDoneIds = await updateOwnedMessagesDispatchStatus(
+              ctx.supabase,
+              ownedMessageIds,
+              'done',
+            );
+          }
+
+          logPerf(action.action, {
+            authMs,
+            dbReadMs: preflightReadMs + (sendTimings?.dbReadMs ?? 0),
+            metaSendMs: sendTimings?.metaSendMs ?? 0,
+            dbWriteMs: sendTimings?.dbWriteMs ?? Date.now() - postStartMs,
+            totalMs: Date.now() - reqStartMs,
+          });
 
           return ok(
             {
@@ -311,6 +496,7 @@ export async function POST(request: Request) {
         }
         jobMode = jobMode ?? 'dispatch';
 
+        const rpcStartMs = Date.now();
         const { data: rpcResult, error: rpcErr } = await ctx.supabase.rpc(
           'create_service_job_atomic',
           {
@@ -331,6 +517,7 @@ export async function POST(request: Request) {
             p_require_ai_active: true,
           },
         );
+        const rpcWriteMs = Date.now() - rpcStartMs;
 
         if (rpcErr || !rpcResult || typeof rpcResult !== 'object') {
           console.error('[api/v1/agent/action] create_service_job_atomic error:', rpcErr);
@@ -368,6 +555,11 @@ export async function POST(request: Request) {
         let confirmationSent = false;
         let messageId: string | null = null;
         let whatsappMessageId: string | null = null;
+        let sendTimings:
+          | { dbReadMs: number; metaSendMs: number; dbWriteMs: number }
+          | undefined;
+        let fallbackWriteMs = 0;
+
         if (
           action.confirmation_text &&
           isWindowOpen24h(conv.last_inbound_at)
@@ -380,18 +572,36 @@ export async function POST(request: Request) {
               messageType: 'text',
               contentText: action.confirmation_text,
               aiGenerated: true,
+              ...(conv.contact
+                ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                : {}),
+              ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+              ...(onPostSend ? { onPostSend } : {}),
             },
           );
           confirmationSent = true;
           messageId = sent.messageId;
           whatsappMessageId = sent.whatsappMessageId;
+          sendTimings = sent.timings;
         }
 
-        const markedDoneIds = await updateOwnedMessagesDispatchStatus(
-          ctx.supabase,
-          ownedMessageIds,
-          'done',
-        );
+        if (!markedDoneRan && ownedMessageIds.length > 0) {
+          const fbStart = Date.now();
+          markedDoneIds = await updateOwnedMessagesDispatchStatus(
+            ctx.supabase,
+            ownedMessageIds,
+            'done',
+          );
+          fallbackWriteMs = Date.now() - fbStart;
+        }
+
+        logPerf(action.action, {
+          authMs,
+          dbReadMs: preflightReadMs + (sendTimings?.dbReadMs ?? 0),
+          metaSendMs: sendTimings?.metaSendMs ?? 0,
+          dbWriteMs: rpcWriteMs + (sendTimings?.dbWriteMs ?? 0) + fallbackWriteMs,
+          totalMs: Date.now() - reqStartMs,
+        });
 
         return ok(
           {
@@ -407,15 +617,24 @@ export async function POST(request: Request) {
       }
 
       case 'MARK_REMINDER_SENT': {
-        const { data: jobRow, error: jobErr } = await ctx.supabase
-          .from('service_jobs')
-          .select(
-            'id, account_id, conversation_id, status, reminder_sent, conversation:conversations(id, last_inbound_at)',
-          )
-          .eq('id', action.job_id)
-          .eq('account_id', ctx.accountId)
-          .maybeSingle();
+        const readStartMs = Date.now();
+        const wantsSend = Boolean(action.text || action.template);
+        const [jobQueryRes, whatsappConfig] = await Promise.all([
+          ctx.supabase
+            .from('service_jobs')
+            .select(
+              'id, account_id, conversation_id, status, reminder_sent, conversation:conversations(id, last_inbound_at)',
+            )
+            .eq('id', action.job_id)
+            .eq('account_id', ctx.accountId)
+            .maybeSingle(),
+          wantsSend
+            ? loadWhatsappConfig(ctx.supabase, ctx.accountId)
+            : Promise.resolve(null),
+        ]);
+        const preflightReadMs = Date.now() - readStartMs;
 
+        const { data: jobRow, error: jobErr } = jobQueryRes;
         if (jobErr) {
           console.error('[api/v1/agent/action] job lookup error:', jobErr);
           return fail('internal', 'Failed to load service job', 500);
@@ -432,8 +651,28 @@ export async function POST(request: Request) {
 
         let messageId: string | null = null;
         let whatsappMessageId: string | null = null;
+        let sendTimings:
+          | { dbReadMs: number; metaSendMs: number; dbWriteMs: number }
+          | undefined;
 
-        if (action.text || action.template) {
+        const markReminderDb = () =>
+          ctx.supabase
+            .from('service_jobs')
+            .update({ reminder_sent: true })
+            .eq('id', jobRow.id as string)
+            .eq('account_id', ctx.accountId)
+            .eq('status', 'scheduled')
+            .eq('reminder_sent', false)
+            .select('id')
+            .maybeSingle();
+
+        let reminderMarkedViaCallback = false;
+        let updResult: { data: { id: string } | null; error: { message?: string } | null } = {
+          data: null,
+          error: null,
+        };
+
+        if (wantsSend) {
           const convId = jobRow.conversation_id as string | null;
           if (!convId) {
             return fail(
@@ -464,38 +703,54 @@ export async function POST(request: Request) {
                   messageType: 'template',
                   ...toSendTemplateParams(action.template),
                   aiGenerated: true,
+                  ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                  onPostSend: async () => {
+                    reminderMarkedViaCallback = true;
+                    updResult = (await markReminderDb()) as typeof updResult;
+                  },
                 }
               : {
                   conversationId: convId,
                   messageType: 'text',
                   contentText: action.text!,
                   aiGenerated: true,
+                  ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                  onPostSend: async () => {
+                    reminderMarkedViaCallback = true;
+                    updResult = (await markReminderDb()) as typeof updResult;
+                  },
                 },
           );
           messageId = sent.messageId;
           whatsappMessageId = sent.whatsappMessageId;
+          sendTimings = sent.timings;
         }
 
-        const { data: updatedJob, error: updErr } = await ctx.supabase
-          .from('service_jobs')
-          .update({ reminder_sent: true })
-          .eq('id', jobRow.id as string)
-          .eq('account_id', ctx.accountId)
-          .eq('status', 'scheduled')
-          .eq('reminder_sent', false)
-          .select('id')
-          .maybeSingle();
+        let fallbackWriteMs = 0;
+        if (!reminderMarkedViaCallback) {
+          const wStart = Date.now();
+          updResult = (await markReminderDb()) as typeof updResult;
+          fallbackWriteMs = Date.now() - wStart;
+        }
 
-        if (updErr) {
-          console.error('[api/v1/agent/action] mark reminder error:', updErr);
+        if (updResult.error) {
+          console.error('[api/v1/agent/action] mark reminder error:', updResult.error);
           return fail('internal', 'Failed to mark reminder sent', 500);
         }
-        if (!updatedJob) {
+        if (!updResult.data) {
           return conflict(
             'ALREADY_SENT_OR_INACTIVE',
             'Reminder was already sent or job is no longer scheduled',
           );
         }
+
+        logPerf(action.action, {
+          authMs,
+          dbReadMs: preflightReadMs + (sendTimings?.dbReadMs ?? 0),
+          metaSendMs: sendTimings?.metaSendMs ?? 0,
+          dbWriteMs: (sendTimings?.dbWriteMs ?? 0) + fallbackWriteMs,
+          totalMs: Date.now() - reqStartMs,
+        });
 
         return ok({
           action: action.action,

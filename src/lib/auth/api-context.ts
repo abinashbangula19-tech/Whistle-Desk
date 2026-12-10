@@ -30,11 +30,18 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { supabaseAdmin } from '@/lib/flows/admin-client';
-import { findActiveKeyByHash, touchLastUsed } from '@/lib/api-keys/store';
+import {
+  findActiveKeyByHash,
+  touchLastUsed,
+  type ApiKeyRow,
+} from '@/lib/api-keys/store';
 import { hashApiKey, looksLikeApiKey } from '@/lib/api-keys/keys';
 import { hasScope, type ApiScope } from '@/lib/api-keys/scopes';
 import { forbidden, rateLimited, unauthorized } from '@/lib/api/v1/respond';
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit';
+
+const API_KEY_CACHE_TTL_MS = 60_000;
+const apiKeyRowCache = new Map<string, { row: ApiKeyRow; expiresAt: number }>();
 
 export interface ApiKeyContext {
   /** Discriminant — lets shared logic tell key auth from cookie auth. */
@@ -84,12 +91,38 @@ export async function requireApiKey(
     throw unauthorized();
   }
 
-  const row = await findActiveKeyByHash(hashApiKey(presented));
+  const keyHash = hashApiKey(presented);
+  const useCache = process.env.NODE_ENV !== 'test';
+  const nowMs = Date.now();
+  let row: ApiKeyRow | null = null;
+
+  if (useCache) {
+    const cached = apiKeyRowCache.get(keyHash);
+    if (cached && cached.expiresAt > nowMs) {
+      row = cached.row;
+    } else if (cached) {
+      apiKeyRowCache.delete(keyHash);
+    }
+  }
+
   if (!row) {
-    // Covers unknown, revoked, and expired keys alike — we don't
-    // distinguish them on the wire so a probe can't learn whether a
-    // key ever existed.
-    throw unauthorized();
+    row = await findActiveKeyByHash(keyHash);
+    if (!row) {
+      // Covers unknown, revoked, and expired keys alike — we don't
+      // distinguish them on the wire so a probe can't learn whether a
+      // key ever existed.
+      throw unauthorized();
+    }
+    if (useCache) {
+      const keyExpiryMs = row.expires_at ? Date.parse(row.expires_at) : Infinity;
+      const cacheExpiresAt = Math.min(
+        nowMs + API_KEY_CACHE_TTL_MS,
+        Number.isFinite(keyExpiryMs) ? keyExpiryMs : Infinity
+      );
+      if (cacheExpiresAt > nowMs) {
+        apiKeyRowCache.set(keyHash, { row, expiresAt: cacheExpiresAt });
+      }
+    }
   }
 
   // Rate-limit per key, before the scope check, so an unauthorized-
