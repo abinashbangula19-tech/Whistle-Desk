@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
     patchedJob: null as Record<string, unknown> | null,
     adminUpdates: [] as Array<Record<string, unknown>>,
     patchUpdates: [] as Array<{ payload: Record<string, unknown>; eqs: Array<[string, unknown]> }>,
+    selectCols: [] as Array<{ table: string; cols: string }>,
   },
 }));
 
@@ -60,7 +61,10 @@ function makeSupabase() {
       let payload: Record<string, unknown> = {};
       const eqs: Array<[string, unknown]> = [];
       const chain: Record<string, unknown> = {
-        select: () => chain,
+        select: (cols = '*') => {
+          h.state.selectCols.push({ table, cols });
+          return chain;
+        },
         update: (p: Record<string, unknown>) => {
           mode = 'update';
           payload = p;
@@ -110,6 +114,7 @@ beforeEach(() => {
   h.state.patchedJob = { id: JOB_ID, status: 'en_route', assigned_tech_name: 'Ravi' };
   h.state.adminUpdates = [];
   h.state.patchUpdates = [];
+  h.state.selectCols = [];
   const ctx = {
     supabase: makeSupabase(),
     userId: 'user-1',
@@ -326,5 +331,111 @@ describe('/api/jobs and /api/jobs/[id]', () => {
         ['account_id', 'acc-1'],
       ],
     });
+  });
+
+  it('GET /api/jobs joins Real Estate catalog columns and POST/PATCH support assigned_broker, visit_status sync, and lead_temperature', async () => {
+    const getRes = await GET(new Request('https://x.test/api/jobs?range=upcoming'));
+    expect(getRes.status).toBe(200);
+    const jobSelect = h.state.selectCols.find((s) => s.table === 'service_jobs')?.cols ?? '';
+    expect(jobSelect).toContain('bhk');
+    expect(jobSelect).toContain('budget_inr');
+    expect(jobSelect).toContain('rera_id');
+
+    const badTemp = await POST(
+      new Request('https://x.test/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job_mode: 'site_survey',
+          window_start: '2026-12-09T04:30:00.000Z',
+          window_end: '2026-12-09T06:30:00.000Z',
+          address_text: 'Civil Township',
+          pincode: '769004',
+          lead_temperature: 'freezing',
+        }),
+      }),
+    );
+    expect(badTemp.status).toBe(400);
+
+    const postRes = await POST(
+      new Request('https://x.test/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job_mode: 'site_survey',
+          window_start: '2026-12-09T04:30:00.000Z',
+          window_end: '2026-12-09T06:30:00.000Z',
+          address_text: 'Civil Township',
+          pincode: '769004',
+          assigned_broker: 'Amit Sharma',
+          visit_status: 'confirmed',
+          lead_temperature: 'hot',
+        }),
+      }),
+    );
+    expect(postRes.status).toBe(201);
+    expect(h.state.adminUpdates[0]).toEqual({
+      assigned_tech_name: 'Amit Sharma',
+      visit_status: 'confirmed',
+      status: 'scheduled',
+      lead_temperature: 'hot',
+    });
+
+    const patchBadVisit = await PATCH(
+      new Request(`https://x.test/api/jobs/${JOB_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ visit_status: 'unknown_stage' }),
+      }),
+      { params: Promise.resolve({ id: JOB_ID }) },
+    );
+    expect(patchBadVisit.status).toBe(400);
+
+    const patchRes = await PATCH(
+      new Request(`https://x.test/api/jobs/${JOB_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assigned_broker: 'Priya Das',
+          visit_status: 'shortlisted',
+          lead_temperature: 'warm',
+        }),
+      }),
+      { params: Promise.resolve({ id: JOB_ID }) },
+    );
+    expect(patchRes.status).toBe(200);
+    expect(h.state.patchUpdates[0]).toEqual({
+      payload: {
+        assigned_tech_name: 'Priya Das',
+        visit_status: 'shortlisted',
+        status: 'completed',
+        lead_temperature: 'warm',
+      },
+      eqs: [
+        ['id', JOB_ID],
+        ['account_id', 'acc-1'],
+      ],
+    });
+  });
+
+  it('migration 064 adds nullable Real Estate columns without altering 062 RPC', () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/064_real_estate_columns.sql'),
+      'utf8',
+    );
+    for (const col of [
+      'bhk',
+      'budget_inr',
+      'locality',
+      'listing_type',
+      'property_type',
+      'area_sqft',
+      'thumbnail_url',
+      'rera_id',
+      'visit_status',
+      'lead_temperature',
+    ]) {
+      expect(sql).toContain(col);
+    }
   });
 });

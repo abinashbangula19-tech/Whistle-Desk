@@ -7,6 +7,12 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit';
+import {
+  CATALOG_PROPERTY_JOIN_SELECT,
+  parseOptionalLeadTemperature,
+  parseOptionalVisitStatus,
+  syncVisitStatusToJobStatus,
+} from '@/lib/real-estate/validation';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -81,6 +87,44 @@ export async function PATCH(request: Request, { params }: Params) {
       update.assigned_tech_name = trimmed || null;
     }
 
+    if ('assigned_broker' in body) {
+      if (
+        body.assigned_broker !== null &&
+        typeof body.assigned_broker !== 'string'
+      ) {
+        return NextResponse.json(
+          { error: "'assigned_broker' must be a string or null" },
+          { status: 400 },
+        );
+      }
+      if (!('assigned_tech_name' in body)) {
+        const trimmed =
+          typeof body.assigned_broker === 'string'
+            ? body.assigned_broker.trim()
+            : '';
+        update.assigned_tech_name = trimmed || null;
+      }
+    }
+
+    if ('visit_status' in body && body.visit_status !== undefined) {
+      const visitRes = parseOptionalVisitStatus(body.visit_status);
+      if (!visitRes.ok) {
+        return NextResponse.json({ error: visitRes.error }, { status: 400 });
+      }
+      update.visit_status = visitRes.value;
+      if (visitRes.value !== null) {
+        update.status = syncVisitStatusToJobStatus(visitRes.value);
+      }
+    }
+
+    if ('lead_temperature' in body && body.lead_temperature !== undefined) {
+      const tempRes = parseOptionalLeadTemperature(body.lead_temperature);
+      if (!tempRes.ok) {
+        return NextResponse.json({ error: tempRes.error }, { status: 400 });
+      }
+      update.lead_temperature = tempRes.value;
+    }
+
     if ('address_text' in body) {
       if (
         typeof body.address_text !== 'string' ||
@@ -136,7 +180,7 @@ export async function PATCH(request: Request, { params }: Params) {
       .eq('id', id)
       .eq('account_id', ctx.accountId)
       .select(
-        '*, contact:contacts(id, name, phone), catalog:catalog(id, name)',
+        `*, contact:contacts(id, name, phone), catalog:catalog(${CATALOG_PROPERTY_JOIN_SELECT})`,
       )
       .maybeSingle();
 

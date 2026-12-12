@@ -11,6 +11,15 @@ export interface WorkingHoursConfig {
   max_jobs_per_window: number;
 }
 
+export type ListingType = 'buy' | 'rent';
+export type PropertyType =
+  | 'apartment'
+  | 'villa'
+  | 'plot'
+  | 'commercial'
+  | 'independent_house'
+  | 'penthouse';
+
 export interface CatalogItemConfig {
   name: string;
   description: string | null;
@@ -20,6 +29,14 @@ export interface CatalogItemConfig {
   requires_bill_or_photo: boolean;
   repeat_cycle_days: number | null;
   is_active: boolean;
+  bhk?: string | null;
+  budget_inr?: number | null;
+  locality?: string | null;
+  listing_type?: ListingType | null;
+  property_type?: PropertyType | null;
+  area_sqft?: number | null;
+  thumbnail_url?: string | null;
+  rera_id?: string | null;
 }
 
 export interface TenantConfig {
@@ -59,6 +76,38 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const VALID_DAYS = new Set(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 const WINDOW_RE = /^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$/;
+const VALID_LISTING_TYPES = new Set<string>(['buy', 'rent']);
+const VALID_PROPERTY_TYPES = new Set<string>([
+  'apartment',
+  'villa',
+  'plot',
+  'commercial',
+  'independent_house',
+  'penthouse',
+]);
+const PG_INT4_MAX = 2_147_483_647;
+const RELATIVE_THUMBNAIL_RE = /^\/(?!\/)\S+$/;
+const REAL_ESTATE_CATALOG_KEYS = [
+  'bhk',
+  'budget_inr',
+  'locality',
+  'listing_type',
+  'property_type',
+  'area_sqft',
+  'thumbnail_url',
+  'rera_id',
+] as const;
+
+function isValidThumbnailUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (RELATIVE_THUMBNAIL_RE.test(trimmed)) return true;
+  try {
+    return new URL(trimmed).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 const API_KEY_PREFIX = 'wacrm_live_';
 const DISPLAY_BODY_CHARS = 8;
 export const ONBOARDING_API_SCOPES = [
@@ -326,7 +375,7 @@ export function validateTenantConfig(raw: unknown): TenantConfig {
       throw new Error(`catalog[${idx}].is_active must be a boolean`);
     }
 
-    catalog.push({
+    const parsedItem: CatalogItemConfig = {
       name,
       description,
       job_mode: jobMode,
@@ -335,7 +384,107 @@ export function validateTenantConfig(raw: unknown): TenantConfig {
       requires_bill_or_photo: requiresBill,
       repeat_cycle_days: repeatCycleDays,
       is_active: isActive,
-    });
+    };
+
+    for (const textField of ['bhk', 'locality', 'rera_id'] as const) {
+      if (textField in item && item[textField] !== undefined) {
+        const val = item[textField];
+        if (val === null) {
+          parsedItem[textField] = null;
+        } else if (typeof val !== 'string') {
+          throw new Error(
+            `catalog[${idx}].${textField} must be a string or null`,
+          );
+        } else {
+          parsedItem[textField] = val.trim() || null;
+        }
+      }
+    }
+
+    if ('budget_inr' in item && item.budget_inr !== undefined) {
+      const val = item.budget_inr;
+      if (val === null) {
+        parsedItem.budget_inr = null;
+      } else if (
+        typeof val !== 'number' ||
+        !Number.isSafeInteger(val) ||
+        val < 0
+      ) {
+        throw new Error(
+          `catalog[${idx}].budget_inr must be a non-negative integer or null`,
+        );
+      } else {
+        parsedItem.budget_inr = val;
+      }
+    }
+
+    if ('listing_type' in item && item.listing_type !== undefined) {
+      const val = item.listing_type;
+      if (val === null) {
+        parsedItem.listing_type = null;
+      } else if (typeof val !== 'string' || !VALID_LISTING_TYPES.has(val)) {
+        throw new Error(
+          `catalog[${idx}].listing_type must be 'buy', 'rent', or null`,
+        );
+      } else {
+        parsedItem.listing_type = val as ListingType;
+      }
+    }
+
+    if ('property_type' in item && item.property_type !== undefined) {
+      const val = item.property_type;
+      if (val === null) {
+        parsedItem.property_type = null;
+      } else if (typeof val !== 'string' || !VALID_PROPERTY_TYPES.has(val)) {
+        throw new Error(
+          `catalog[${idx}].property_type must be one of apartment, villa, plot, commercial, independent_house, penthouse, or null`,
+        );
+      } else {
+        parsedItem.property_type = val as PropertyType;
+      }
+    }
+
+    if ('area_sqft' in item && item.area_sqft !== undefined) {
+      const val = item.area_sqft;
+      if (val === null) {
+        parsedItem.area_sqft = null;
+      } else if (
+        typeof val !== 'number' ||
+        !Number.isInteger(val) ||
+        val <= 0 ||
+        val > PG_INT4_MAX
+      ) {
+        throw new Error(
+          `catalog[${idx}].area_sqft must be a positive integer or null`,
+        );
+      } else {
+        parsedItem.area_sqft = val;
+      }
+    }
+
+    if ('thumbnail_url' in item && item.thumbnail_url !== undefined) {
+      const val = item.thumbnail_url;
+      if (val === null) {
+        parsedItem.thumbnail_url = null;
+      } else if (typeof val !== 'string') {
+        throw new Error(
+          `catalog[${idx}].thumbnail_url must be a string or null`,
+        );
+      } else {
+        const trimmed = val.trim();
+        if (!trimmed) {
+          parsedItem.thumbnail_url = null;
+        } else if (!isValidThumbnailUrl(trimmed)) {
+          throw new Error(
+            `catalog[${idx}].thumbnail_url must be an https:// URL or root-relative /path`,
+          );
+        } else {
+          parsedItem.thumbnail_url = trimmed;
+        }
+      }
+    }
+
+    catalog.push(parsedItem);
   }
 
   return {
@@ -522,18 +671,36 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
     throw new Error(`Failed to update account settings: ${acctUpdateErr.message}`);
   }
 
+  const hasRealEstateFields = config.catalog.some((item) =>
+    REAL_ESTATE_CATALOG_KEYS.some((key) => key in item),
+  );
+
+  const toCatalogWriteFields = (item: CatalogItemConfig) => ({
+    description: item.description,
+    job_mode: item.job_mode,
+    visiting_or_base_fee: item.visiting_or_base_fee,
+    fee_waived_on_service: item.fee_waived_on_service,
+    requires_bill_or_photo: item.requires_bill_or_photo,
+    repeat_cycle_days: item.repeat_cycle_days,
+    is_active: item.is_active,
+    ...(hasRealEstateFields
+      ? {
+          bhk: item.bhk ?? null,
+          budget_inr: item.budget_inr ?? null,
+          locality: item.locality ?? null,
+          listing_type: item.listing_type ?? null,
+          property_type: item.property_type ?? null,
+          area_sqft: item.area_sqft ?? null,
+          thumbnail_url: item.thumbnail_url ?? null,
+          rera_id: item.rera_id ?? null,
+        }
+      : {}),
+  });
+
   for (const entry of plan.toUpdate) {
     const { error: updErr } = await supabase
       .from('catalog')
-      .update({
-        description: entry.item.description,
-        job_mode: entry.item.job_mode,
-        visiting_or_base_fee: entry.item.visiting_or_base_fee,
-        fee_waived_on_service: entry.item.fee_waived_on_service,
-        requires_bill_or_photo: entry.item.requires_bill_or_photo,
-        repeat_cycle_days: entry.item.repeat_cycle_days,
-        is_active: entry.item.is_active,
-      })
+      .update(toCatalogWriteFields(entry.item))
       .eq('id', entry.id)
       .eq('account_id', opts.accountId);
 
@@ -549,13 +716,7 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
       plan.toInsert.map((item) => ({
         account_id: opts.accountId,
         name: item.name,
-        description: item.description,
-        job_mode: item.job_mode,
-        visiting_or_base_fee: item.visiting_or_base_fee,
-        fee_waived_on_service: item.fee_waived_on_service,
-        requires_bill_or_photo: item.requires_bill_or_photo,
-        repeat_cycle_days: item.repeat_cycle_days,
-        is_active: item.is_active,
+        ...toCatalogWriteFields(item),
       })),
     );
     if (insErr) {

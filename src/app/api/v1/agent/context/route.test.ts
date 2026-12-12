@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
     } as Record<string, unknown>,
     catalog: [] as Array<Record<string, unknown>>,
     jobs: [] as Array<Record<string, unknown>>,
+    selects: [] as Array<{ table: string; cols: string }>,
   },
 }));
 
@@ -27,7 +28,10 @@ function makeSupabase() {
   return {
     from(table: string) {
       const chain: Record<string, unknown> = {
-        select: () => chain,
+        select: (cols = '*') => {
+          h.state.selects.push({ table, cols });
+          return chain;
+        },
         eq: () => chain,
         neq: () => chain,
         gte: () => chain,
@@ -60,6 +64,7 @@ const CONV_ID = '11111111-1111-4111-8111-111111111111';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.state.selects = [];
   h.state.conversation = {
     id: CONV_ID,
     contact_id: '22222222-2222-4222-8222-222222222222',
@@ -177,5 +182,19 @@ describe('GET /api/v1/agent/context', () => {
         count: 2,
       },
     ]);
+
+    const catalogSelect = h.state.selects.find((s) => s.table === 'catalog')?.cols ?? '';
+    for (const col of [
+      'bhk',
+      'budget_inr',
+      'locality',
+      'listing_type',
+      'property_type',
+      'area_sqft',
+      'thumbnail_url',
+      'rera_id',
+    ]) {
+      expect(catalogSelect).toContain(col);
+    }
   });
 });

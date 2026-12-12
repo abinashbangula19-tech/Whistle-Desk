@@ -7,6 +7,7 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit';
+import { parseCatalogRealEstateFields } from '@/lib/real-estate/validation';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -129,6 +130,12 @@ export async function PATCH(request: Request, { params }: Params) {
       }
       update.is_active = body.is_active;
     }
+
+    const realEstate = parseCatalogRealEstateFields(body);
+    if (!realEstate.ok) {
+      return NextResponse.json({ error: realEstate.error }, { status: 400 });
+    }
+    Object.assign(update, realEstate.fields);
 
     if (Object.keys(update).length === 0) {
       return NextResponse.json(

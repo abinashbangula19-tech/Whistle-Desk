@@ -124,4 +124,39 @@ describe('onboard-tenant templates & helpers', () => {
 
     expect(() => parseCliArgs(['--account-id', 'not-a-uuid'])).toThrow();
   });
+
+  it('validates rourkela-real-estate-v2.json with 6 Real Estate properties and rejects invalid Real Estate fields', () => {
+    const raw = loadTemplate('rourkela-real-estate-v2.json');
+    const parsed = validateTenantConfig(raw);
+
+    expect(parsed.vertical).toBe('real_estate_v2');
+    expect(parsed.service_pincodes).toHaveLength(15);
+    expect(parsed.catalog).toHaveLength(6);
+    expect(parsed.catalog.every((c) => c.job_mode === 'site_survey')).toBe(true);
+    expect(parsed.catalog.every((c) => c.visiting_or_base_fee === 0)).toBe(true);
+    expect(parsed.catalog.some((c) => c.listing_type === 'buy')).toBe(true);
+    expect(parsed.catalog.some((c) => c.listing_type === 'rent')).toBe(true);
+    expect(parsed.catalog[0]).toMatchObject({
+      bhk: '3BHK',
+      budget_inr: 6850000,
+      locality: 'Civil Township',
+      listing_type: 'buy',
+      property_type: 'apartment',
+      area_sqft: 1540,
+      rera_id: 'RP/27/2025/01142',
+    });
+
+    expect(validateServicePincodes(parsed.service_pincodes).ok).toBe(true);
+    expect(validateWorkingHours(parsed.working_hours).ok).toBe(true);
+
+    const plan = planCatalogUpsert([], parsed.catalog);
+    expect(plan.toInsert).toHaveLength(6);
+    expect(plan.toUpdate).toEqual([]);
+
+    const badClone = structuredClone(raw) as {
+      catalog: Array<Record<string, unknown>>;
+    };
+    badClone.catalog[0].budget_inr = -1;
+    expect(() => validateTenantConfig(badClone)).toThrow(/budget_inr/);
+  });
 });

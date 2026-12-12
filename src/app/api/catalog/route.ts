@@ -10,6 +10,7 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit';
+import { parseCatalogRealEstateFields } from '@/lib/real-estate/validation';
 
 /**
  * GET /api/catalog
@@ -141,6 +142,11 @@ export async function POST(request: Request) {
       );
     }
 
+    const realEstate = parseCatalogRealEstateFields(body);
+    if (!realEstate.ok) {
+      return NextResponse.json({ error: realEstate.error }, { status: 400 });
+    }
+
     const { data, error } = await ctx.supabase
       .from('catalog')
       .insert({
@@ -153,6 +159,7 @@ export async function POST(request: Request) {
         requires_bill_or_photo: requiresBill,
         repeat_cycle_days: repeatCycleDays,
         is_active: isActive,
+        ...realEstate.fields,
       })
       .select('*')
       .single();

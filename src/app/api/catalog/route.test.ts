@@ -176,4 +176,94 @@ describe('/api/catalog and /api/catalog/[id]', () => {
     expect(delOk.status).toBe(200);
     expect(await delOk.json()).toEqual({ deleted: true, id: CAT_ID });
   });
+
+  it('POST and PATCH /api/catalog validate and persist Real Estate property fields', async () => {
+    const badBudget = await POST(
+      new Request('https://x.test/api/catalog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Kalinga 3BHK',
+          job_mode: 'site_survey',
+          budget_inr: -500,
+        }),
+      }),
+    );
+    expect(badBudget.status).toBe(400);
+
+    const badThumb = await POST(
+      new Request('https://x.test/api/catalog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Kalinga 3BHK',
+          job_mode: 'site_survey',
+          thumbnail_url: 'http://insecure.test/house.jpg',
+        }),
+      }),
+    );
+    expect(badThumb.status).toBe(400);
+
+    const createRes = await POST(
+      new Request('https://x.test/api/catalog', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Kalinga Enclave 3BHK',
+          job_mode: 'site_survey',
+          visiting_or_base_fee: 0,
+          bhk: '3BHK',
+          budget_inr: 6850000,
+          locality: 'Civil Township',
+          listing_type: 'buy',
+          property_type: 'apartment',
+          area_sqft: 1540,
+          thumbnail_url: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00',
+          rera_id: 'RP/27/2025/01142',
+        }),
+      }),
+    );
+    expect(createRes.status).toBe(201);
+    expect(h.state.inserts[0]).toMatchObject({
+      account_id: 'acc-1',
+      name: 'Kalinga Enclave 3BHK',
+      job_mode: 'site_survey',
+      visiting_or_base_fee: 0,
+      bhk: '3BHK',
+      budget_inr: 6850000,
+      locality: 'Civil Township',
+      listing_type: 'buy',
+      property_type: 'apartment',
+      area_sqft: 1540,
+      thumbnail_url: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00',
+      rera_id: 'RP/27/2025/01142',
+    });
+
+    const patchBadType = await PATCH(
+      new Request(`https://x.test/api/catalog/${CAT_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ property_type: 'castle' }),
+      }),
+      { params: Promise.resolve({ id: CAT_ID }) },
+    );
+    expect(patchBadType.status).toBe(400);
+
+    const patchOk = await PATCH(
+      new Request(`https://x.test/api/catalog/${CAT_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ budget_inr: 7100000, listing_type: 'buy' }),
+      }),
+      { params: Promise.resolve({ id: CAT_ID }) },
+    );
+    expect(patchOk.status).toBe(200);
+    expect(h.state.updates[0]).toEqual({
+      payload: { budget_inr: 7100000, listing_type: 'buy' },
+      eqs: [
+        ['id', CAT_ID],
+        ['account_id', 'acc-1'],
+      ],
+    });
+  });
 });

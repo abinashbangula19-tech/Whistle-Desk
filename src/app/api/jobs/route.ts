@@ -19,6 +19,12 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit';
+import {
+  CATALOG_PROPERTY_JOIN_SELECT,
+  parseOptionalLeadTemperature,
+  parseOptionalVisitStatus,
+  syncVisitStatusToJobStatus,
+} from '@/lib/real-estate/validation';
 import type { WorkingHours } from '@/types';
 
 const VALID_RANGES = new Set<JobsRange>([
@@ -88,7 +94,7 @@ export async function GET(request: Request) {
     let query = ctx.supabase
       .from('service_jobs')
       .select(
-        '*, contact:contacts(id, name, phone), catalog:catalog(id, name)',
+        `*, contact:contacts(id, name, phone), catalog:catalog(${CATALOG_PROPERTY_JOIN_SELECT})`,
       )
       .eq('account_id', ctx.accountId)
       .order('window_start', { ascending: true });
@@ -218,16 +224,54 @@ export async function POST(request: Request) {
       );
     }
 
+    if (
+      body.assigned_broker !== undefined &&
+      body.assigned_broker !== null &&
+      typeof body.assigned_broker !== 'string'
+    ) {
+      return NextResponse.json(
+        { error: "'assigned_broker' must be a string or null" },
+        { status: 400 },
+      );
+    }
+
+    const visitStatusRes =
+      body.visit_status !== undefined
+        ? parseOptionalVisitStatus(body.visit_status)
+        : null;
+    if (visitStatusRes && !visitStatusRes.ok) {
+      return NextResponse.json(
+        { error: visitStatusRes.error },
+        { status: 400 },
+      );
+    }
+
+    const leadTempRes =
+      body.lead_temperature !== undefined
+        ? parseOptionalLeadTemperature(body.lead_temperature)
+        : null;
+    if (leadTempRes && !leadTempRes.ok) {
+      return NextResponse.json(
+        { error: leadTempRes.error },
+        { status: 400 },
+      );
+    }
+
     const equipmentSummary =
       typeof body.equipment_summary === 'string' &&
       body.equipment_summary.trim()
         ? body.equipment_summary.trim()
         : null;
-    const assignedTechName =
+    const rawTechName =
       typeof body.assigned_tech_name === 'string' &&
       body.assigned_tech_name.trim()
         ? body.assigned_tech_name.trim()
         : null;
+    const rawBrokerName =
+      typeof body.assigned_broker === 'string' && body.assigned_broker.trim()
+        ? body.assigned_broker.trim()
+        : null;
+    const assignedTechName = rawTechName ?? rawBrokerName;
     const notes =
       typeof body.notes === 'string' && body.notes.trim()
         ? body.notes.trim()
@@ -318,16 +362,33 @@ export async function POST(request: Request) {
     }
 
     let createdJob = outcome.job as Record<string, unknown>;
-    if (assignedTechName && typeof createdJob?.id === 'string') {
-      const { data: updatedRow, error: techErr } = await admin
+    const postRpcUpdate: Record<string, unknown> = {};
+    if (assignedTechName) {
+      postRpcUpdate.assigned_tech_name = assignedTechName;
+    }
+    if (visitStatusRes && visitStatusRes.ok) {
+      postRpcUpdate.visit_status = visitStatusRes.value;
+      if (visitStatusRes.value !== null) {
+        postRpcUpdate.status = syncVisitStatusToJobStatus(visitStatusRes.value);
+      }
+    }
+    if (leadTempRes && leadTempRes.ok) {
+      postRpcUpdate.lead_temperature = leadTempRes.value;
+    }
+
+    if (
+      Object.keys(postRpcUpdate).length > 0 &&
+      typeof createdJob?.id === 'string'
+    ) {
+      const { data: updatedRow, error: postRpcErr } = await admin
         .from('service_jobs')
-        .update({ assigned_tech_name: assignedTechName })
+        .update(postRpcUpdate)
         .eq('id', createdJob.id)
         .eq('account_id', ctx.accountId)
         .select('*')
         .maybeSingle();
-      if (techErr) {
-        console.error('[POST /api/jobs] assigned_tech_name update error:', techErr);
+      if (postRpcErr) {
+        console.error('[POST /api/jobs] post-RPC update error:', postRpcErr);
       } else if (updatedRow) {
         createdJob = updatedRow as Record<string, unknown>;
       }
@@ -338,7 +399,7 @@ export async function POST(request: Request) {
       const { data: hydrated, error: hydrateErr } = await ctx.supabase
         .from('service_jobs')
         .select(
-          '*, contact:contacts(id, name, phone), catalog:catalog(id, name)',
+          `*, contact:contacts(id, name, phone), catalog:catalog(${CATALOG_PROPERTY_JOIN_SELECT})`,
         )
         .eq('id', createdJob.id)
         .eq('account_id', ctx.accountId)

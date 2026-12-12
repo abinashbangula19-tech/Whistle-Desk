@@ -733,6 +733,25 @@ export type JobMode = 'dispatch' | 'site_survey';
 export type ServiceJobStatus = 'scheduled' | 'en_route' | 'completed' | 'cancelled';
 export type ServiceJobSource = 'whatsapp_ai' | 'manual';
 
+export type ListingType = 'buy' | 'rent';
+export type PropertyType =
+  | 'apartment'
+  | 'villa'
+  | 'plot'
+  | 'commercial'
+  | 'independent_house'
+  | 'penthouse';
+export type VisitStatus =
+  | 'scheduled'
+  | 'confirmed'
+  | 'visited'
+  | 'no_show'
+  | 'rescheduled'
+  | 'shortlisted'
+  | 'offer_made'
+  | 'cancelled';
+export type LeadTemperature = 'hot' | 'warm' | 'cold';
+
 export interface CatalogItem {
   id: string;
   account_id: string;
@@ -744,6 +763,14 @@ export interface CatalogItem {
   requires_bill_or_photo: boolean;
   repeat_cycle_days?: number | null;
   is_active: boolean;
+  bhk?: string | null;
+  budget_inr?: number | null;
+  locality?: string | null;
+  listing_type?: ListingType | null;
+  property_type?: PropertyType | null;
+  area_sqft?: number | null;
+  thumbnail_url?: string | null;
+  rera_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -767,6 +794,8 @@ export interface ServiceJob {
   source: ServiceJobSource;
   reminder_sent: boolean;
   notes?: string | null;
+  visit_status?: VisitStatus | null;
+  lead_temperature?: LeadTemperature | null;
   created_at: string;
   updated_at: string;
 }
