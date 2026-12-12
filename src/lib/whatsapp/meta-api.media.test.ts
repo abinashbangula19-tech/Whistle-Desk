@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { sendMediaMessage } from "./meta-api";
+import { sendLocationMessage, sendMediaMessage } from "./meta-api";
 
 // Capture the JSON body each helper POSTs to Meta so we can assert the
 // exact payload shape per media kind without hitting the network.
@@ -9,6 +9,7 @@ interface CapturedBody {
   video?: Record<string, unknown>;
   document?: Record<string, unknown>;
   audio?: Record<string, unknown>;
+  location?: Record<string, unknown>;
 }
 let captured: CapturedBody | null = null;
 
@@ -75,5 +76,48 @@ describe("sendMediaMessage — payload shape", () => {
     await expect(
       sendMediaMessage({ ...BASE, link: "", kind: "image" }),
     ).rejects.toThrow(/requires a link/);
+  });
+
+  it("sends video with link and optional caption", async () => {
+    await sendMediaMessage({
+      ...BASE,
+      kind: "video",
+      caption: "3BHK Walkthrough",
+    });
+    expect(captured?.type).toBe("video");
+    expect(captured?.video).toEqual({
+      link: BASE.link,
+      caption: "3BHK Walkthrough",
+    });
+  });
+
+  it("sends location pin with coordinates, name, and address", async () => {
+    await sendLocationMessage({
+      phoneNumberId: BASE.phoneNumberId,
+      accessToken: BASE.accessToken,
+      to: BASE.to,
+      latitude: 22.2275,
+      longitude: 84.8202,
+      name: "Kalinga Enclave 3BHK",
+      address: "Civil Township, Rourkela",
+    });
+    expect(captured?.type).toBe("location");
+    expect(captured?.location).toEqual({
+      latitude: 22.2275,
+      longitude: 84.8202,
+      name: "Kalinga Enclave 3BHK",
+      address: "Civil Township, Rourkela",
+    });
+
+    await expect(
+      sendLocationMessage({
+        phoneNumberId: BASE.phoneNumberId,
+        accessToken: BASE.accessToken,
+        to: BASE.to,
+        latitude: 120,
+        longitude: 84.8202,
+        name: "Invalid",
+      }),
+    ).rejects.toThrow(/latitude/);
   });
 });

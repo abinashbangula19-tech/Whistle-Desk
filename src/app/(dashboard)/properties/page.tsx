@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ExternalLink,
   Loader2,
   MapPin,
   Pencil,
@@ -10,6 +11,7 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Video,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -36,7 +38,11 @@ import {
   formatInrPrice,
   PROPERTY_TYPE_LABELS,
 } from '@/lib/real-estate/format';
-import { isValidThumbnailUrl, PROPERTY_TYPES } from '@/lib/real-estate/validation';
+import {
+  isValidHttpsUrl,
+  isValidThumbnailUrl,
+  PROPERTY_TYPES,
+} from '@/lib/real-estate/validation';
 import { cn } from '@/lib/utils';
 import type { CatalogItem, ListingType, PropertyType } from '@/types';
 
@@ -77,6 +83,10 @@ export default function PropertiesPage() {
   const [locality, setLocality] = useState('');
   const [reraId, setReraId] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
+  const [videoUrl, setVideoUrl] = useState('');
+  const [googleMapsUrl, setGoogleMapsUrl] = useState('');
+  const [locationLat, setLocationLat] = useState('');
+  const [locationLng, setLocationLng] = useState('');
   const [isActive, setIsActive] = useState(true);
 
   const loadCatalog = useCallback(async () => {
@@ -113,6 +123,10 @@ export default function PropertiesPage() {
     setLocality('');
     setReraId('');
     setThumbnailUrl('');
+    setVideoUrl('');
+    setGoogleMapsUrl('');
+    setLocationLat('');
+    setLocationLng('');
     setIsActive(true);
     setDrawerOpen(true);
   };
@@ -130,6 +144,10 @@ export default function PropertiesPage() {
     setLocality(item.locality ?? '');
     setReraId(item.rera_id ?? '');
     setThumbnailUrl(item.thumbnail_url ?? '');
+    setVideoUrl(item.video_url ?? '');
+    setGoogleMapsUrl(item.google_maps_url ?? '');
+    setLocationLat(item.location_lat != null ? String(item.location_lat) : '');
+    setLocationLng(item.location_lng != null ? String(item.location_lng) : '');
     setIsActive(item.is_active);
     setDrawerOpen(true);
   };
@@ -172,6 +190,38 @@ export default function PropertiesPage() {
       return;
     }
 
+    const trimmedVideo = videoUrl.trim();
+    if (trimmedVideo && !isValidHttpsUrl(trimmedVideo)) {
+      setFormError('Walkthrough Video URL must start with https://.');
+      return;
+    }
+
+    const trimmedMapsUrl = googleMapsUrl.trim();
+    if (trimmedMapsUrl && !isValidHttpsUrl(trimmedMapsUrl)) {
+      setFormError('Google Maps URL must start with https://.');
+      return;
+    }
+
+    let parsedLat: number | null = null;
+    if (locationLat.trim()) {
+      const n = Number(locationLat.trim());
+      if (!Number.isFinite(n) || n < -90 || n > 90) {
+        setFormError('Latitude must be a number between -90 and 90.');
+        return;
+      }
+      parsedLat = n;
+    }
+
+    let parsedLng: number | null = null;
+    if (locationLng.trim()) {
+      const n = Number(locationLng.trim());
+      if (!Number.isFinite(n) || n < -180 || n > 180) {
+        setFormError('Longitude must be a number between -180 and 180.');
+        return;
+      }
+      parsedLng = n;
+    }
+
     const payload = {
       name: trimmedName,
       description: description.trim() || null,
@@ -189,6 +239,10 @@ export default function PropertiesPage() {
       locality: locality.trim() || null,
       rera_id: reraId.trim() || null,
       thumbnail_url: trimmedThumb || null,
+      video_url: trimmedVideo || null,
+      google_maps_url: trimmedMapsUrl || null,
+      location_lat: parsedLat,
+      location_lng: parsedLng,
     };
 
     setSaving(true);
@@ -515,10 +569,34 @@ export default function PropertiesPage() {
                   </h3>
 
                   {item.locality ? (
-                    <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-                      <MapPin className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{item.locality}</span>
-                    </p>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <p className="flex min-w-0 items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{item.locality}</span>
+                      </p>
+                      {(item.video_url || item.google_maps_url) && (
+                        <div className="flex shrink-0 items-center gap-2 text-[11px]">
+                          {item.video_url ? (
+                            <span className="inline-flex items-center gap-0.5 text-primary">
+                              <Video className="h-3 w-3" />
+                              Tour
+                            </span>
+                          ) : null}
+                          {item.google_maps_url &&
+                          isValidHttpsUrl(item.google_maps_url) ? (
+                            <a
+                              href={item.google_maps_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-primary hover:underline"
+                            >
+                              Map
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
                   ) : null}
 
                   {/* Hairline Spec Strip */}
@@ -753,6 +831,58 @@ export default function PropertiesPage() {
                     className="mt-2 w-full rounded-lg border border-border"
                   />
                 ) : null}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="prop-video">Walkthrough Video URL (MP4)</Label>
+                <Input
+                  id="prop-video"
+                  placeholder="https://.../walkthrough.mp4"
+                  value={videoUrl}
+                  onChange={(e) => setVideoUrl(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="prop-maps-url">Google Maps URL</Label>
+                <Input
+                  id="prop-maps-url"
+                  placeholder="https://maps.google.com/?q=22.2275,84.8202"
+                  value={googleMapsUrl}
+                  onChange={(e) => setGoogleMapsUrl(e.target.value)}
+                />
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="prop-lat">Map Latitude</Label>
+                  <Input
+                    id="prop-lat"
+                    type="number"
+                    step="any"
+                    min={-90}
+                    max={90}
+                    placeholder="22.2275"
+                    value={locationLat}
+                    onChange={(e) => setLocationLat(e.target.value)}
+                    className="tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="prop-lng">Map Longitude</Label>
+                  <Input
+                    id="prop-lng"
+                    type="number"
+                    step="any"
+                    min={-180}
+                    max={180}
+                    placeholder="84.8202"
+                    value={locationLng}
+                    onChange={(e) => setLocationLng(e.target.value)}
+                    className="tabular-nums"
+                  />
+                </div>
               </div>
 
               <div className="space-y-1.5">

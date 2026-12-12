@@ -37,6 +37,10 @@ export interface CatalogItemConfig {
   area_sqft?: number | null;
   thumbnail_url?: string | null;
   rera_id?: string | null;
+  video_url?: string | null;
+  google_maps_url?: string | null;
+  location_lat?: number | null;
+  location_lng?: number | null;
 }
 
 export interface TenantConfig {
@@ -97,16 +101,28 @@ const REAL_ESTATE_CATALOG_KEYS = [
   'thumbnail_url',
   'rera_id',
 ] as const;
+const MEDIA_LOCATION_CATALOG_KEYS = [
+  'video_url',
+  'google_maps_url',
+  'location_lat',
+  'location_lng',
+] as const;
 
-function isValidThumbnailUrl(raw: string): boolean {
+function isValidHttpsUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed || /\s/.test(trimmed)) return false;
-  if (RELATIVE_THUMBNAIL_RE.test(trimmed)) return true;
   try {
     return new URL(trimmed).protocol === 'https:';
   } catch {
     return false;
   }
+}
+
+function isValidThumbnailUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (RELATIVE_THUMBNAIL_RE.test(trimmed)) return true;
+  return isValidHttpsUrl(trimmed);
 }
 const API_KEY_PREFIX = 'wacrm_live_';
 const DISPLAY_BODY_CHARS = 8;
@@ -484,6 +500,53 @@ export function validateTenantConfig(raw: unknown): TenantConfig {
       }
     }
 
+    for (const httpsField of ['video_url', 'google_maps_url'] as const) {
+      if (httpsField in item && item[httpsField] !== undefined) {
+        const val = item[httpsField];
+        if (val === null) {
+          parsedItem[httpsField] = null;
+        } else if (typeof val !== 'string') {
+          throw new Error(
+            `catalog[${idx}].${httpsField} must be a string or null`,
+          );
+        } else {
+          const trimmed = val.trim();
+          if (!trimmed) {
+            parsedItem[httpsField] = null;
+          } else if (!isValidHttpsUrl(trimmed)) {
+            throw new Error(
+              `catalog[${idx}].${httpsField} must be an https:// URL or null`,
+            );
+          } else {
+            parsedItem[httpsField] = trimmed;
+          }
+        }
+      }
+    }
+
+    for (const [coordField, min, max] of [
+      ['location_lat', -90, 90],
+      ['location_lng', -180, 180],
+    ] as const) {
+      if (coordField in item && item[coordField] !== undefined) {
+        const val = item[coordField];
+        if (val === null) {
+          parsedItem[coordField] = null;
+        } else if (
+          typeof val !== 'number' ||
+          !Number.isFinite(val) ||
+          val < min ||
+          val > max
+        ) {
+          throw new Error(
+            `catalog[${idx}].${coordField} must be a number between ${min} and ${max}, or null`,
+          );
+        } else {
+          parsedItem[coordField] = val;
+        }
+      }
+    }
+
     catalog.push(parsedItem);
   }
 
@@ -674,6 +737,9 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
   const hasRealEstateFields = config.catalog.some((item) =>
     REAL_ESTATE_CATALOG_KEYS.some((key) => key in item),
   );
+  const hasMediaLocationFields = config.catalog.some((item) =>
+    MEDIA_LOCATION_CATALOG_KEYS.some((key) => key in item),
+  );
 
   const toCatalogWriteFields = (item: CatalogItemConfig) => ({
     description: item.description,
@@ -693,6 +759,14 @@ export async function main(argv = process.argv.slice(2)): Promise<void> {
           area_sqft: item.area_sqft ?? null,
           thumbnail_url: item.thumbnail_url ?? null,
           rera_id: item.rera_id ?? null,
+        }
+      : {}),
+    ...(hasMediaLocationFields
+      ? {
+          video_url: item.video_url ?? null,
+          google_maps_url: item.google_maps_url ?? null,
+          location_lat: item.location_lat ?? null,
+          location_lng: item.location_lng ?? null,
         }
       : {}),
   });

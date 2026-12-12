@@ -16,12 +16,14 @@ import {
   resolveOwnedMessageIds,
   toSendTemplateParams,
   updateOwnedMessagesDispatchStatus,
+  type AgentAttachment,
 } from '@/lib/api/v1/agent';
 import {
   SendMessageError,
   sendMessageToConversation,
   type PreloadedWhatsappConfig,
 } from '@/lib/whatsapp/send-message';
+import { syncVisitStatusToJobStatus } from '@/lib/real-estate/validation';
 
 interface ScopedConversation {
   id: string;
@@ -80,6 +82,102 @@ function logPerf(
   console.info(
     `[perf:agent-action] action=${action} auth_ms=${metrics.authMs} db_read_ms=${metrics.dbReadMs} meta_send_ms=${metrics.metaSendMs} db_write_ms=${metrics.dbWriteMs} total_ms=${metrics.totalMs}`,
   );
+}
+
+interface AttachmentDispatchOutcome {
+  sent: Array<{
+    type: AgentAttachment['type'];
+    message_id: string;
+    whatsapp_message_id: string;
+  }>;
+  errors: Array<{
+    index: number;
+    type: AgentAttachment['type'];
+    error: string;
+  }>;
+  timings: { dbReadMs: number; metaSendMs: number; dbWriteMs: number };
+}
+
+async function dispatchAgentAttachments(opts: {
+  supabase: Awaited<ReturnType<typeof requireApiKey>>['supabase'];
+  accountId: string;
+  conv: ScopedConversation;
+  whatsappConfig: PreloadedWhatsappConfig | null;
+  attachments: AgentAttachment[] | undefined;
+  postSendHandled: boolean;
+  tolerateFirstFailure: boolean;
+  onPostSend?: () => Promise<void>;
+}): Promise<AttachmentDispatchOutcome> {
+  const {
+    supabase,
+    accountId,
+    conv,
+    whatsappConfig,
+    attachments,
+    tolerateFirstFailure,
+    onPostSend,
+  } = opts;
+  let { postSendHandled } = opts;
+
+  const sent: AttachmentDispatchOutcome['sent'] = [];
+  const errors: AttachmentDispatchOutcome['errors'] = [];
+  const timings = { dbReadMs: 0, metaSendMs: 0, dbWriteMs: 0 };
+  if (!attachments || attachments.length === 0) {
+    return { sent, errors, timings };
+  }
+
+  for (let i = 0; i < attachments.length; i += 1) {
+    const att = attachments[i];
+    const shouldRunPostSend = !postSendHandled && Boolean(onPostSend);
+    try {
+      const res = await sendMessageToConversation(supabase, accountId, {
+        conversationId: conv.id,
+        ...(att.type === 'location'
+          ? {
+              messageType: 'location',
+              locationPayload: {
+                latitude: att.latitude,
+                longitude: att.longitude,
+                name: att.name,
+                ...(att.address ? { address: att.address } : {}),
+              },
+            }
+          : {
+              messageType: att.type,
+              mediaUrl: att.url,
+              contentText: att.caption ?? null,
+            }),
+        aiGenerated: true,
+        ...(conv.contact
+          ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+          : {}),
+        ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+        ...(shouldRunPostSend ? { onPostSend } : {}),
+      });
+      postSendHandled = true;
+      sent.push({
+        type: att.type,
+        message_id: res.messageId,
+        whatsapp_message_id: res.whatsappMessageId,
+      });
+      timings.dbReadMs += res.timings?.dbReadMs ?? 0;
+      timings.metaSendMs += res.timings?.metaSendMs ?? 0;
+      timings.dbWriteMs += res.timings?.dbWriteMs ?? 0;
+    } catch (err) {
+      if (!tolerateFirstFailure && i === 0) {
+        throw err;
+      }
+      const message =
+        err instanceof Error ? err.message : 'Failed to dispatch attachment';
+      console.warn(
+        `[api/v1/agent/action] attachment[${i}] (${att.type}) dispatch failed:`,
+        message,
+      );
+      errors.push({ index: i, type: att.type, error: message });
+    }
+  }
+
+  return { sent, errors, timings };
 }
 
 export async function POST(request: Request) {
@@ -147,10 +245,13 @@ export async function POST(request: Request) {
         }
 
         const windowOpen = isWindowOpen24h(conv.last_inbound_at);
-        if (action.text && !windowOpen) {
+        const hasAttachments = Boolean(
+          action.attachments && action.attachments.length > 0,
+        );
+        if ((action.text || hasAttachments) && !windowOpen) {
           return conflict(
             'WINDOW_CLOSED_24H',
-            'Cannot send free-form text outside the 24-hour customer service window; use a template instead',
+            'Cannot send free-form text or media outside the 24-hour customer service window; use a template instead',
           );
         }
 
@@ -168,33 +269,47 @@ export async function POST(request: Request) {
               }
             : undefined;
 
-        const result = await sendMessageToConversation(
-          ctx.supabase,
-          ctx.accountId,
-          action.template
-            ? {
-                conversationId: conv.id,
-                messageType: 'template',
-                ...toSendTemplateParams(action.template),
-                aiGenerated: true,
-                ...(conv.contact
-                  ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
-                  : {}),
-                ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
-                ...(onPostSend ? { onPostSend } : {}),
-              }
-            : {
-                conversationId: conv.id,
-                messageType: 'text',
-                contentText: action.text!,
-                aiGenerated: true,
-                ...(conv.contact
-                  ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
-                  : {}),
-                ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
-                ...(onPostSend ? { onPostSend } : {}),
-              },
-        );
+        const hasPrimary = Boolean(action.template || action.text);
+        const primaryResult = hasPrimary
+          ? await sendMessageToConversation(
+              ctx.supabase,
+              ctx.accountId,
+              action.template
+                ? {
+                    conversationId: conv.id,
+                    messageType: 'template',
+                    ...toSendTemplateParams(action.template),
+                    aiGenerated: true,
+                    ...(conv.contact
+                      ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                      : {}),
+                    ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                    ...(onPostSend ? { onPostSend } : {}),
+                  }
+                : {
+                    conversationId: conv.id,
+                    messageType: 'text',
+                    contentText: action.text!,
+                    aiGenerated: true,
+                    ...(conv.contact
+                      ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                      : {}),
+                    ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                    ...(onPostSend ? { onPostSend } : {}),
+                  },
+            )
+          : null;
+
+        const attOutcome = await dispatchAgentAttachments({
+          supabase: ctx.supabase,
+          accountId: ctx.accountId,
+          conv,
+          whatsappConfig,
+          attachments: action.attachments,
+          postSendHandled: Boolean(primaryResult),
+          tolerateFirstFailure: Boolean(primaryResult),
+          onPostSend,
+        });
 
         let fallbackWriteMs = 0;
         if (!markedDoneRan && ownedMessageIds.length > 0) {
@@ -207,20 +322,39 @@ export async function POST(request: Request) {
           fallbackWriteMs = Date.now() - fallbackStartMs;
         }
 
+        const primaryMessageId =
+          primaryResult?.messageId ?? attOutcome.sent[0]?.message_id ?? null;
+        const primaryWaMessageId =
+          primaryResult?.whatsappMessageId ??
+          attOutcome.sent[0]?.whatsapp_message_id ??
+          null;
+
         logPerf(action.action, {
           authMs,
-          dbReadMs: preflightReadMs + (result.timings?.dbReadMs ?? 0),
-          metaSendMs: result.timings?.metaSendMs ?? 0,
-          dbWriteMs: (result.timings?.dbWriteMs ?? 0) + fallbackWriteMs,
+          dbReadMs:
+            preflightReadMs +
+            (primaryResult?.timings?.dbReadMs ?? 0) +
+            attOutcome.timings.dbReadMs,
+          metaSendMs:
+            (primaryResult?.timings?.metaSendMs ?? 0) +
+            attOutcome.timings.metaSendMs,
+          dbWriteMs:
+            (primaryResult?.timings?.dbWriteMs ?? 0) +
+            attOutcome.timings.dbWriteMs +
+            fallbackWriteMs,
           totalMs: Date.now() - reqStartMs,
         });
 
         return ok({
           action: action.action,
           conversation_id: conv.id,
-          message_id: result.messageId,
-          whatsapp_message_id: result.whatsappMessageId,
+          message_id: primaryMessageId,
+          whatsapp_message_id: primaryWaMessageId,
           marked_done_ids: markedDoneIds,
+          ...(hasAttachments ? { attachments_sent: attOutcome.sent } : {}),
+          ...(attOutcome.errors.length > 0
+            ? { attachment_errors: attOutcome.errors }
+            : {}),
         });
       }
 
@@ -352,6 +486,9 @@ export async function POST(request: Request) {
       case 'CREATE_SERVICE_JOB': {
         const readStartMs = Date.now();
         const needsCatalogLookup = !action.job_mode && Boolean(action.catalog_id);
+        const hasJobAttachments = Boolean(
+          action.attachments && action.attachments.length > 0,
+        );
         const [conv, whatsappConfig, dupRes, catRes, ownedMessageIds] =
           await Promise.all([
             loadScopedConversation(
@@ -359,7 +496,7 @@ export async function POST(request: Request) {
               ctx.accountId,
               action.conversation_id,
             ),
-            action.confirmation_text
+            action.confirmation_text || hasJobAttachments
               ? loadWhatsappConfig(ctx.supabase, ctx.accountId)
               : Promise.resolve(null),
             // Prevent duplicate bookings when the LLM re-emits CREATE_SERVICE_JOB
@@ -428,30 +565,47 @@ export async function POST(request: Request) {
           let sendTimings:
             | { dbReadMs: number; metaSendMs: number; dbWriteMs: number }
             | undefined;
+          let attOutcome: AttachmentDispatchOutcome = {
+            sent: [],
+            errors: [],
+            timings: { dbReadMs: 0, metaSendMs: 0, dbWriteMs: 0 },
+          };
           const postStartMs = Date.now();
-          if (
-            action.confirmation_text &&
-            isWindowOpen24h(conv.last_inbound_at)
-          ) {
-            const sent = await sendMessageToConversation(
-              ctx.supabase,
-              ctx.accountId,
-              {
-                conversationId: conv.id,
-                messageType: 'text',
-                contentText: action.confirmation_text,
-                aiGenerated: true,
-                ...(conv.contact
-                  ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
-                  : {}),
-                ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
-                ...(onPostSend ? { onPostSend } : {}),
-              },
-            );
-            confirmationSent = true;
-            messageId = sent.messageId;
-            whatsappMessageId = sent.whatsappMessageId;
-            sendTimings = sent.timings;
+          if (isWindowOpen24h(conv.last_inbound_at)) {
+            if (action.confirmation_text) {
+              const sent = await sendMessageToConversation(
+                ctx.supabase,
+                ctx.accountId,
+                {
+                  conversationId: conv.id,
+                  messageType: 'text',
+                  contentText: action.confirmation_text,
+                  aiGenerated: true,
+                  ...(conv.contact
+                    ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                    : {}),
+                  ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                  ...(onPostSend ? { onPostSend } : {}),
+                },
+              );
+              confirmationSent = true;
+              messageId = sent.messageId;
+              whatsappMessageId = sent.whatsappMessageId;
+              sendTimings = sent.timings;
+            }
+
+            if (hasJobAttachments) {
+              attOutcome = await dispatchAgentAttachments({
+                supabase: ctx.supabase,
+                accountId: ctx.accountId,
+                conv,
+                whatsappConfig,
+                attachments: action.attachments,
+                postSendHandled: confirmationSent,
+                tolerateFirstFailure: true,
+                onPostSend,
+              });
+            }
           }
 
           if (!markedDoneRan && ownedMessageIds.length > 0) {
@@ -464,9 +618,15 @@ export async function POST(request: Request) {
 
           logPerf(action.action, {
             authMs,
-            dbReadMs: preflightReadMs + (sendTimings?.dbReadMs ?? 0),
-            metaSendMs: sendTimings?.metaSendMs ?? 0,
-            dbWriteMs: sendTimings?.dbWriteMs ?? Date.now() - postStartMs,
+            dbReadMs:
+              preflightReadMs +
+              (sendTimings?.dbReadMs ?? 0) +
+              attOutcome.timings.dbReadMs,
+            metaSendMs:
+              (sendTimings?.metaSendMs ?? 0) + attOutcome.timings.metaSendMs,
+            dbWriteMs:
+              (sendTimings?.dbWriteMs ?? Date.now() - postStartMs) +
+              attOutcome.timings.dbWriteMs,
             totalMs: Date.now() - reqStartMs,
           });
 
@@ -479,6 +639,10 @@ export async function POST(request: Request) {
               message_id: messageId,
               whatsapp_message_id: whatsappMessageId,
               marked_done_ids: markedDoneIds,
+              ...(hasJobAttachments ? { attachments_sent: attOutcome.sent } : {}),
+              ...(attOutcome.errors.length > 0
+                ? { attachment_errors: attOutcome.errors }
+                : {}),
             },
             200,
           );
@@ -552,37 +716,92 @@ export async function POST(request: Request) {
           return fail('bad_request', `Invalid service job request: ${code}`, 400);
         }
 
+        let createdJob = outcome.job as Record<string, unknown>;
+        const postRpcUpdate: Record<string, unknown> = {};
+        if (action.visit_status !== undefined) {
+          postRpcUpdate.visit_status = action.visit_status;
+          if (action.visit_status !== null) {
+            postRpcUpdate.status = syncVisitStatusToJobStatus(
+              action.visit_status,
+            );
+          }
+        }
+        if (action.lead_temperature !== undefined) {
+          postRpcUpdate.lead_temperature = action.lead_temperature;
+        }
+
+        let realEstateWriteMs = 0;
+        if (
+          Object.keys(postRpcUpdate).length > 0 &&
+          typeof createdJob?.id === 'string'
+        ) {
+          const reStartMs = Date.now();
+          const { data: updatedJob, error: postRpcErr } = await ctx.supabase
+            .from('service_jobs')
+            .update(postRpcUpdate)
+            .eq('id', createdJob.id)
+            .eq('account_id', ctx.accountId)
+            .select('*')
+            .maybeSingle();
+          realEstateWriteMs = Date.now() - reStartMs;
+          if (postRpcErr) {
+            console.error(
+              '[api/v1/agent/action] post-RPC real-estate update error:',
+              postRpcErr,
+            );
+          } else if (updatedJob) {
+            createdJob = updatedJob as Record<string, unknown>;
+          }
+        }
+
         let confirmationSent = false;
         let messageId: string | null = null;
         let whatsappMessageId: string | null = null;
         let sendTimings:
           | { dbReadMs: number; metaSendMs: number; dbWriteMs: number }
           | undefined;
+        let attOutcome: AttachmentDispatchOutcome = {
+          sent: [],
+          errors: [],
+          timings: { dbReadMs: 0, metaSendMs: 0, dbWriteMs: 0 },
+        };
         let fallbackWriteMs = 0;
 
-        if (
-          action.confirmation_text &&
-          isWindowOpen24h(conv.last_inbound_at)
-        ) {
-          const sent = await sendMessageToConversation(
-            ctx.supabase,
-            ctx.accountId,
-            {
-              conversationId: conv.id,
-              messageType: 'text',
-              contentText: action.confirmation_text,
-              aiGenerated: true,
-              ...(conv.contact
-                ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
-                : {}),
-              ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
-              ...(onPostSend ? { onPostSend } : {}),
-            },
-          );
-          confirmationSent = true;
-          messageId = sent.messageId;
-          whatsappMessageId = sent.whatsappMessageId;
-          sendTimings = sent.timings;
+        if (isWindowOpen24h(conv.last_inbound_at)) {
+          if (action.confirmation_text) {
+            const sent = await sendMessageToConversation(
+              ctx.supabase,
+              ctx.accountId,
+              {
+                conversationId: conv.id,
+                messageType: 'text',
+                contentText: action.confirmation_text,
+                aiGenerated: true,
+                ...(conv.contact
+                  ? { preloadedConversation: { id: conv.id, contact: conv.contact } }
+                  : {}),
+                ...(whatsappConfig ? { preloadedConfig: whatsappConfig } : {}),
+                ...(onPostSend ? { onPostSend } : {}),
+              },
+            );
+            confirmationSent = true;
+            messageId = sent.messageId;
+            whatsappMessageId = sent.whatsappMessageId;
+            sendTimings = sent.timings;
+          }
+
+          if (hasJobAttachments) {
+            attOutcome = await dispatchAgentAttachments({
+              supabase: ctx.supabase,
+              accountId: ctx.accountId,
+              conv,
+              whatsappConfig,
+              attachments: action.attachments,
+              postSendHandled: confirmationSent,
+              tolerateFirstFailure: true,
+              onPostSend,
+            });
+          }
         }
 
         if (!markedDoneRan && ownedMessageIds.length > 0) {
@@ -597,20 +816,33 @@ export async function POST(request: Request) {
 
         logPerf(action.action, {
           authMs,
-          dbReadMs: preflightReadMs + (sendTimings?.dbReadMs ?? 0),
-          metaSendMs: sendTimings?.metaSendMs ?? 0,
-          dbWriteMs: rpcWriteMs + (sendTimings?.dbWriteMs ?? 0) + fallbackWriteMs,
+          dbReadMs:
+            preflightReadMs +
+            (sendTimings?.dbReadMs ?? 0) +
+            attOutcome.timings.dbReadMs,
+          metaSendMs:
+            (sendTimings?.metaSendMs ?? 0) + attOutcome.timings.metaSendMs,
+          dbWriteMs:
+            rpcWriteMs +
+            realEstateWriteMs +
+            (sendTimings?.dbWriteMs ?? 0) +
+            attOutcome.timings.dbWriteMs +
+            fallbackWriteMs,
           totalMs: Date.now() - reqStartMs,
         });
 
         return ok(
           {
             action: action.action,
-            job: outcome.job,
+            job: createdJob,
             confirmation_sent: confirmationSent,
             message_id: messageId,
             whatsapp_message_id: whatsappMessageId,
             marked_done_ids: markedDoneIds,
+            ...(hasJobAttachments ? { attachments_sent: attOutcome.sent } : {}),
+            ...(attOutcome.errors.length > 0
+              ? { attachment_errors: attOutcome.errors }
+              : {}),
           },
           201,
         );

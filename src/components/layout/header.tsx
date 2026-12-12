@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
-import { LogOut, Menu, Settings as SettingsIcon, User } from "lucide-react";
+import { Building2, LogOut, Menu, Settings as SettingsIcon, User } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -44,11 +44,12 @@ interface HeaderProps {
   /** Wired to the shell's drawer state. Used only on mobile — the
    *  hamburger button is hidden on lg+. */
   onOpenSidebar?: () => void;
+  onOpenCopilot?: () => void;
 }
 
 import { useTranslations } from "next-intl";
 
-export function Header({ onOpenSidebar }: HeaderProps) {
+export function Header({ onOpenSidebar, onOpenCopilot }: HeaderProps) {
   const t = useTranslations("Header");
   const pathname = usePathname();
   const { profile, signOut } = useAuth();
@@ -79,7 +80,17 @@ export function Header({ onOpenSidebar }: HeaderProps) {
         </h1>
       </div>
 
-      <div className="flex items-center gap-1 sm:gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2">
+        {onOpenCopilot ? (
+          <button
+            type="button"
+            onClick={onOpenCopilot}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-primary/25 bg-primary-soft px-3 text-xs font-medium text-primary transition-colors hover:bg-primary-soft-2 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+          >
+            <Building2 className="h-3.5 w-3.5" />
+            <span>{t("askCopilot")}</span>
+          </button>
+        ) : null}
         <ModeToggle />
 
         <DropdownMenu>

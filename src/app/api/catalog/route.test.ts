@@ -220,6 +220,10 @@ describe('/api/catalog and /api/catalog/[id]', () => {
           area_sqft: 1540,
           thumbnail_url: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00',
           rera_id: 'RP/27/2025/01142',
+          video_url: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+          google_maps_url: 'https://maps.google.com/?q=22.2275,84.8202',
+          location_lat: 22.2275,
+          location_lng: 84.8202,
         }),
       }),
     );
@@ -237,7 +241,21 @@ describe('/api/catalog and /api/catalog/[id]', () => {
       area_sqft: 1540,
       thumbnail_url: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00',
       rera_id: 'RP/27/2025/01142',
+      video_url: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+      google_maps_url: 'https://maps.google.com/?q=22.2275,84.8202',
+      location_lat: 22.2275,
+      location_lng: 84.8202,
     });
+
+    const patchBadLat = await PATCH(
+      new Request(`https://x.test/api/catalog/${CAT_ID}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ location_lat: 120 }),
+      }),
+      { params: Promise.resolve({ id: CAT_ID }) },
+    );
+    expect(patchBadLat.status).toBe(400);
 
     const patchBadType = await PATCH(
       new Request(`https://x.test/api/catalog/${CAT_ID}`, {

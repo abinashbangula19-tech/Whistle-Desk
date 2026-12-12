@@ -2,7 +2,17 @@ import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { isUuid } from '@/lib/api/v1/pagination';
-import type { AiDispatchStatus, JobMode } from '@/types';
+import {
+  isValidHttpsUrl,
+  parseOptionalLeadTemperature,
+  parseOptionalVisitStatus,
+} from '@/lib/real-estate/validation';
+import type {
+  AiDispatchStatus,
+  JobMode,
+  LeadTemperature,
+  VisitStatus,
+} from '@/types';
 
 export const WINDOW_24H_MS = 24 * 60 * 60 * 1000;
 
@@ -42,6 +52,18 @@ export interface AgentTemplatePayload {
   params?: string[] | Record<string, unknown>;
 }
 
+export const MAX_AGENT_ATTACHMENTS = 3;
+
+export type AgentAttachment =
+  | { type: 'image' | 'video'; url: string; caption?: string }
+  | {
+      type: 'location';
+      latitude: number;
+      longitude: number;
+      name: string;
+      address?: string;
+    };
+
 export type AgentActionPayload =
   | {
       action: 'MARK_DISPATCH_STATUS';
@@ -53,6 +75,7 @@ export type AgentActionPayload =
       conversation_id: string;
       text?: string;
       template?: AgentTemplatePayload;
+      attachments?: AgentAttachment[];
       mark_done_message_ids?: string[];
     }
   | {
@@ -75,7 +98,10 @@ export type AgentActionPayload =
       location_lng?: number | null;
       equipment_summary?: string | null;
       notes?: string | null;
+      visit_status?: VisitStatus | null;
+      lead_temperature?: LeadTemperature | null;
       confirmation_text?: string;
+      attachments?: AgentAttachment[];
       mark_done_message_ids?: string[];
     }
   | {
@@ -193,6 +219,102 @@ function optionalFiniteNumber(
   return { ok: true, value: raw };
 }
 
+function parseOptionalAttachments(
+  raw: unknown,
+):
+  | { ok: true; value: AgentAttachment[] | undefined }
+  | { ok: false; message: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: undefined };
+  }
+  if (!Array.isArray(raw)) {
+    return { ok: false, message: "'attachments' must be an array" };
+  }
+  if (raw.length === 0) {
+    return { ok: true, value: undefined };
+  }
+  if (raw.length > MAX_AGENT_ATTACHMENTS) {
+    return {
+      ok: false,
+      message: `'attachments' can contain at most ${MAX_AGENT_ATTACHMENTS} items`,
+    };
+  }
+
+  const parsed: AgentAttachment[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, message: `'attachments[${i}]' must be an object` };
+    }
+    const obj = item as Record<string, unknown>;
+    const kind = obj.type;
+
+    if (kind === 'image' || kind === 'video') {
+      if (typeof obj.url !== 'string' || !isValidHttpsUrl(obj.url)) {
+        return {
+          ok: false,
+          message: `'attachments[${i}].url' must be a valid https:// URL`,
+        };
+      }
+      const capRes = optionalTrimmedString(obj.caption, `attachments[${i}].caption`);
+      if (!capRes.ok) return capRes;
+      if (capRes.value && capRes.value.length > 1024) {
+        return {
+          ok: false,
+          message: `'attachments[${i}].caption' exceeds the 1024-character limit`,
+        };
+      }
+      parsed.push({
+        type: kind,
+        url: obj.url.trim(),
+        ...(capRes.value ? { caption: capRes.value } : {}),
+      });
+      continue;
+    }
+
+    if (kind === 'location') {
+      const lat = obj.latitude;
+      const lng = obj.longitude;
+      if (typeof lat !== 'number' || !Number.isFinite(lat) || lat < -90 || lat > 90) {
+        return {
+          ok: false,
+          message: `'attachments[${i}].latitude' must be a number between -90 and 90`,
+        };
+      }
+      if (typeof lng !== 'number' || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+        return {
+          ok: false,
+          message: `'attachments[${i}].longitude' must be a number between -180 and 180`,
+        };
+      }
+      const locName = typeof obj.name === 'string' ? obj.name.trim() : '';
+      if (!locName) {
+        return {
+          ok: false,
+          message: `'attachments[${i}].name' is required for location attachments`,
+        };
+      }
+      const addrRes = optionalTrimmedString(obj.address, `attachments[${i}].address`);
+      if (!addrRes.ok) return addrRes;
+      parsed.push({
+        type: 'location',
+        latitude: lat,
+        longitude: lng,
+        name: locName,
+        ...(addrRes.value ? { address: addrRes.value } : {}),
+      });
+      continue;
+    }
+
+    return {
+      ok: false,
+      message: `'attachments[${i}].type' must be one of: image, video, location`,
+    };
+  }
+
+  return { ok: true, value: parsed };
+}
+
 export function parseAgentActionBody(raw: unknown): ParseActionResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, message: 'Request body must be a JSON object' };
@@ -243,16 +365,18 @@ export function parseAgentActionBody(raw: unknown): ParseActionResult {
       if (!textRes.ok) return textRes;
       const tplRes = parseTemplatePayload(body.template);
       if (!tplRes.ok) return tplRes;
+      const attRes = parseOptionalAttachments(body.attachments);
+      if (!attRes.ok) return attRes;
       if (textRes.value && tplRes.value) {
         return {
           ok: false,
           message: "Provide either 'text' or 'template', not both",
         };
       }
-      if (!textRes.value && !tplRes.value) {
+      if (!textRes.value && !tplRes.value && !attRes.value) {
         return {
           ok: false,
-          message: "Either 'text' or 'template' is required",
+          message: "Provide at least one of 'text', 'template', or 'attachments'",
         };
       }
       const doneRes = parseOptionalIdList(
@@ -267,6 +391,7 @@ export function parseAgentActionBody(raw: unknown): ParseActionResult {
           conversation_id: body.conversation_id,
           text: textRes.value,
           template: tplRes.value,
+          ...(attRes.value ? { attachments: attRes.value } : {}),
           mark_done_message_ids: doneRes.ids,
         },
       };
@@ -374,11 +499,27 @@ export function parseAgentActionBody(raw: unknown): ParseActionResult {
       if (!equipRes.ok) return equipRes;
       const notesRes = optionalTrimmedString(body.notes, 'notes');
       if (!notesRes.ok) return notesRes;
+      const visitStatusRes =
+        body.visit_status !== undefined
+          ? parseOptionalVisitStatus(body.visit_status)
+          : null;
+      if (visitStatusRes && !visitStatusRes.ok) {
+        return { ok: false, message: visitStatusRes.error };
+      }
+      const leadTempRes =
+        body.lead_temperature !== undefined
+          ? parseOptionalLeadTemperature(body.lead_temperature)
+          : null;
+      if (leadTempRes && !leadTempRes.ok) {
+        return { ok: false, message: leadTempRes.error };
+      }
       const confirmRes = optionalTrimmedString(
         body.confirmation_text,
         'confirmation_text',
       );
       if (!confirmRes.ok) return confirmRes;
+      const attRes = parseOptionalAttachments(body.attachments);
+      if (!attRes.ok) return attRes;
       const doneRes = parseOptionalIdList(
         body.mark_done_message_ids,
         'mark_done_message_ids',
@@ -400,7 +541,10 @@ export function parseAgentActionBody(raw: unknown): ParseActionResult {
           location_lng: lngRes.value ?? null,
           equipment_summary: equipRes.value ?? null,
           notes: notesRes.value ?? null,
+          ...(visitStatusRes ? { visit_status: visitStatusRes.value } : {}),
+          ...(leadTempRes ? { lead_temperature: leadTempRes.value } : {}),
           confirmation_text: confirmRes.value,
+          ...(attRes.value ? { attachments: attRes.value } : {}),
           mark_done_message_ids: doneRes.ids,
         },
       };

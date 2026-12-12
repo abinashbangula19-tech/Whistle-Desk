@@ -193,6 +193,10 @@ describe('GET /api/v1/agent/context', () => {
       'area_sqft',
       'thumbnail_url',
       'rera_id',
+      'video_url',
+      'google_maps_url',
+      'location_lat',
+      'location_lng',
     ]) {
       expect(catalogSelect).toContain(col);
     }

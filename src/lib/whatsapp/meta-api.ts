@@ -485,6 +485,68 @@ export async function sendMediaMessage(
   return { messageId: data.messages[0].id }
 }
 
+export interface SendLocationMessageArgs {
+  phoneNumberId: string
+  accessToken: string
+  to: string
+  latitude: number
+  longitude: number
+  name: string
+  address?: string
+  contextMessageId?: string
+}
+
+/**
+ * Send a WhatsApp map location pin via Meta Cloud API.
+ */
+export async function sendLocationMessage(
+  args: SendLocationMessageArgs,
+): Promise<MetaSendResult> {
+  const { phoneNumberId, accessToken, to, latitude, longitude, name, address, contextMessageId } = args
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    throw new Error('sendLocationMessage requires a valid latitude (-90 to 90).')
+  }
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    throw new Error('sendLocationMessage requires a valid longitude (-180 to 180).')
+  }
+  const trimmedName = name.trim()
+  if (!trimmedName) {
+    throw new Error('sendLocationMessage requires a non-empty location name.')
+  }
+
+  const location: Record<string, unknown> = {
+    latitude,
+    longitude,
+    name: trimmedName,
+  }
+  const trimmedAddress = address?.trim()
+  if (trimmedAddress) {
+    location.address = trimmedAddress
+  }
+
+  const body: Record<string, unknown> = {
+    messaging_product: 'whatsapp',
+    ...recipientFields(to),
+    type: 'location',
+    location,
+  }
+  if (contextMessageId) body.context = { message_id: contextMessageId }
+
+  const response = await fetch(`${META_API_BASE}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return { messageId: data.messages[0].id }
+}
+
 import type { MessageTemplate } from '@/types'
 import {
   buildSendComponents,

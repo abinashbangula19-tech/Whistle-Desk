@@ -317,6 +317,63 @@ describe('POST /api/v1/agent/action', () => {
     });
   });
 
+  it('CREATE_SERVICE_JOB persists Real Estate site_survey, lead_temperature, and rejects invalid lead_temperature', async () => {
+    const invalidRes = await postJson({
+      action: 'CREATE_SERVICE_JOB',
+      conversation_id: CONV_ID,
+      catalog_id: CATALOG_ID,
+      job_mode: 'site_survey',
+      window_start: '2026-12-13T04:30:00Z',
+      window_end: '2026-12-13T06:30:00Z',
+      address_text: 'Kalinga Enclave, Civil Township',
+      pincode: '769004',
+      equipment_summary: '3BHK Buy · ₹68.5 L · Civil Township · Ready to visit',
+      lead_temperature: 'freezing',
+    });
+    expect(invalidRes.status).toBe(400);
+    expect(h.state.rpcCalls).toHaveLength(0);
+
+    h.state.serviceJobUpdateResult = {
+      id: JOB_ID,
+      status: 'scheduled',
+      lead_temperature: 'hot',
+    };
+
+    const res = await postJson({
+      action: 'CREATE_SERVICE_JOB',
+      conversation_id: CONV_ID,
+      catalog_id: CATALOG_ID,
+      job_mode: 'site_survey',
+      window_start: '2026-12-13T04:30:00Z',
+      window_end: '2026-12-13T06:30:00Z',
+      address_text: 'Kalinga Enclave, Civil Township',
+      pincode: '769004',
+      equipment_summary: '3BHK Buy · ₹68.5 L · Civil Township · Ready to visit',
+      lead_temperature: 'hot',
+      confirmation_text: 'Site visit confirmed for tomorrow 10 AM-12 PM!',
+      mark_done_message_ids: [MSG_ID],
+    });
+
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.job).toEqual({
+      id: JOB_ID,
+      status: 'scheduled',
+      lead_temperature: 'hot',
+    });
+    expect(h.state.rpcCalls[0]).toEqual({
+      fn: 'create_service_job_atomic',
+      args: expect.objectContaining({
+        p_job_mode: 'site_survey',
+        p_pincode: '769004',
+      }),
+    });
+    expect(h.state.updates).toContainEqual({
+      table: 'service_jobs',
+      payload: { lead_temperature: 'hot' },
+    });
+  });
+
   it('CREATE_SERVICE_JOB deduplicates when an overlapping non-cancelled job already exists on the conversation', async () => {
     const existing = {
       id: JOB_ID,
@@ -415,5 +472,185 @@ describe('POST /api/v1/agent/action', () => {
       table: 'service_jobs',
       payload: { reminder_sent: true },
     });
+  });
+
+  it('SEND_REPLY dispatches text first then up to 3 image/video/location attachments and enforces validation + 24h window', async () => {
+    const tooMany = await postJson({
+      action: 'SEND_REPLY',
+      conversation_id: CONV_ID,
+      text: 'Sharing options',
+      attachments: [
+        { type: 'image', url: 'https://cdn.example.com/1.jpg' },
+        { type: 'image', url: 'https://cdn.example.com/2.jpg' },
+        { type: 'video', url: 'https://cdn.example.com/3.mp4' },
+        { type: 'location', latitude: 22.2275, longitude: 84.8202, name: 'Pin' },
+      ],
+    });
+    expect(tooMany.status).toBe(400);
+
+    const badUrl = await postJson({
+      action: 'SEND_REPLY',
+      conversation_id: CONV_ID,
+      attachments: [{ type: 'video', url: 'http://insecure.example.com/tour.mp4' }],
+    });
+    expect(badUrl.status).toBe(400);
+
+    h.state.conversation!.last_inbound_at = new Date(
+      Date.now() - 25 * 60 * 60 * 1000,
+    ).toISOString();
+    const closedAtt = await postJson({
+      action: 'SEND_REPLY',
+      conversation_id: CONV_ID,
+      attachments: [
+        { type: 'image', url: 'https://cdn.example.com/1.jpg', caption: 'Front view' },
+      ],
+    });
+    expect(closedAtt.status).toBe(409);
+    expect((await closedAtt.json()).error).toBe('WINDOW_CLOSED_24H');
+
+    h.state.conversation!.last_inbound_at = new Date(Date.now() - 60_000).toISOString();
+    let seq = 0;
+    h.sendMessageToConversation.mockImplementation(async () => {
+      seq += 1;
+      return {
+        messageId: `msg-${seq}`,
+        whatsappMessageId: `wamid.${seq}`,
+      };
+    });
+
+    const res = await postJson({
+      action: 'SEND_REPLY',
+      conversation_id: CONV_ID,
+      text: 'Kalinga Enclave 3BHK details below:',
+      attachments: [
+        {
+          type: 'image',
+          url: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00',
+          caption: 'Kalinga Enclave 3BHK · ₹68.5 L',
+        },
+        {
+          type: 'video',
+          url: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+          caption: 'Video walkthrough',
+        },
+        {
+          type: 'location',
+          latitude: 22.2275,
+          longitude: 84.8202,
+          name: 'Kalinga Enclave 3BHK',
+          address: 'Civil Township, Rourkela',
+        },
+      ],
+      mark_done_message_ids: [MSG_ID],
+    });
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.message_id).toBe('msg-1');
+    expect(body.data.attachments_sent).toEqual([
+      { type: 'image', message_id: 'msg-2', whatsapp_message_id: 'wamid.2' },
+      { type: 'video', message_id: 'msg-3', whatsapp_message_id: 'wamid.3' },
+      { type: 'location', message_id: 'msg-4', whatsapp_message_id: 'wamid.4' },
+    ]);
+    expect(h.sendMessageToConversation).toHaveBeenCalledTimes(4);
+    expect(h.sendMessageToConversation).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      'acc-1',
+      expect.objectContaining({ messageType: 'text', contentText: 'Kalinga Enclave 3BHK details below:' }),
+    );
+    expect(h.sendMessageToConversation).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      'acc-1',
+      expect.objectContaining({
+        messageType: 'image',
+        mediaUrl: 'https://images.unsplash.com/photo-1545324418-cc1a3fa10c00',
+        contentText: 'Kalinga Enclave 3BHK · ₹68.5 L',
+      }),
+    );
+    expect(h.sendMessageToConversation).toHaveBeenNthCalledWith(
+      3,
+      expect.anything(),
+      'acc-1',
+      expect.objectContaining({
+        messageType: 'video',
+        mediaUrl: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+        contentText: 'Video walkthrough',
+      }),
+    );
+    expect(h.sendMessageToConversation).toHaveBeenNthCalledWith(
+      4,
+      expect.anything(),
+      'acc-1',
+      expect.objectContaining({
+        messageType: 'location',
+        locationPayload: {
+          latitude: 22.2275,
+          longitude: 84.8202,
+          name: 'Kalinga Enclave 3BHK',
+          address: 'Civil Township, Rourkela',
+        },
+      }),
+    );
+  });
+
+  it('CREATE_SERVICE_JOB dispatches confirmation + attachments and tolerates partial attachment failure after primary send', async () => {
+    let callIdx = 0;
+    h.sendMessageToConversation.mockImplementation(async () => {
+      callIdx += 1;
+      if (callIdx === 3) {
+        throw new Error('Media CDN timeout');
+      }
+      return {
+        messageId: `job-msg-${callIdx}`,
+        whatsappMessageId: `wamid.job.${callIdx}`,
+      };
+    });
+
+    const res = await postJson({
+      action: 'CREATE_SERVICE_JOB',
+      conversation_id: CONV_ID,
+      catalog_id: CATALOG_ID,
+      job_mode: 'site_survey',
+      window_start: '2026-12-13T04:30:00Z',
+      window_end: '2026-12-13T06:30:00Z',
+      address_text: 'Kalinga Enclave, Civil Township',
+      pincode: '769004',
+      equipment_summary: '3BHK Buy · ₹68.5 L · Civil Township',
+      lead_temperature: 'hot',
+      confirmation_text: 'Site visit confirmed for tomorrow 10 AM!',
+      attachments: [
+        {
+          type: 'location',
+          latitude: 22.2275,
+          longitude: 84.8202,
+          name: 'Kalinga Enclave 3BHK',
+        },
+        {
+          type: 'video',
+          url: 'https://cdn.example.com/slow-tour.mp4',
+        },
+      ],
+      mark_done_message_ids: [MSG_ID],
+    });
+
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.data.confirmation_sent).toBe(true);
+    expect(body.data.attachments_sent).toEqual([
+      {
+        type: 'location',
+        message_id: 'job-msg-2',
+        whatsapp_message_id: 'wamid.job.2',
+      },
+    ]);
+    expect(body.data.attachment_errors).toEqual([
+      {
+        index: 1,
+        type: 'video',
+        error: 'Media CDN timeout',
+      },
+    ]);
   });
 });

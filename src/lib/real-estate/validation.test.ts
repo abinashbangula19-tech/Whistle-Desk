@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  isValidHttpsUrl,
   isValidThumbnailUrl,
   parseCatalogRealEstateFields,
   parseOptionalLeadTemperature,
@@ -86,6 +87,31 @@ describe('real-estate validation helpers', () => {
     expect(
       parseCatalogRealEstateFields({ thumbnail_url: 'http://insecure.test/x.jpg' }).ok,
     ).toBe(false);
+
+    expect(isValidHttpsUrl('https://maps.google.com/?q=22.2275,84.8202')).toBe(true);
+    expect(isValidHttpsUrl('/relative/path.mp4')).toBe(false);
+    expect(isValidHttpsUrl('http://insecure.test/tour.mp4')).toBe(false);
+
+    expect(
+      parseCatalogRealEstateFields({
+        video_url: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+        google_maps_url: 'https://maps.google.com/?q=22.2275,84.8202',
+        location_lat: 22.2275,
+        location_lng: 84.8202,
+      }),
+    ).toEqual({
+      ok: true,
+      fields: {
+        video_url: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4',
+        google_maps_url: 'https://maps.google.com/?q=22.2275,84.8202',
+        location_lat: 22.2275,
+        location_lng: 84.8202,
+      },
+    });
+    expect(parseCatalogRealEstateFields({ video_url: 'http://insecure.test/a.mp4' }).ok).toBe(false);
+    expect(parseCatalogRealEstateFields({ google_maps_url: '/local-map' }).ok).toBe(false);
+    expect(parseCatalogRealEstateFields({ location_lat: 91 }).ok).toBe(false);
+    expect(parseCatalogRealEstateFields({ location_lng: -181 }).ok).toBe(false);
   });
 
   it('validates visit_status and lead_temperature enums', () => {

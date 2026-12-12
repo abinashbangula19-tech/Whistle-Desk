@@ -144,7 +144,14 @@ describe('onboard-tenant templates & helpers', () => {
       property_type: 'apartment',
       area_sqft: 1540,
       rera_id: 'RP/27/2025/01142',
+      video_url: 'https://sdppgmmutxqvmzekmgao.supabase.co/storage/v1/object/public/property-media/walkthroughs/rourkela-property-walkthrough.mp4',
+      google_maps_url: 'https://maps.google.com/?q=22.2275,84.8202',
+      location_lat: 22.2275,
+      location_lng: 84.8202,
     });
+    expect(parsed.catalog.every((c) => typeof c.location_lat === 'number' && typeof c.location_lng === 'number')).toBe(true);
+    expect(parsed.catalog.every((c) => typeof c.google_maps_url === 'string' && c.google_maps_url.startsWith('https://'))).toBe(true);
+    expect(parsed.catalog.every((c) => typeof c.video_url === 'string' && c.video_url.endsWith('.mp4'))).toBe(true);
 
     expect(validateServicePincodes(parsed.service_pincodes).ok).toBe(true);
     expect(validateWorkingHours(parsed.working_hours).ok).toBe(true);
@@ -158,5 +165,17 @@ describe('onboard-tenant templates & helpers', () => {
     };
     badClone.catalog[0].budget_inr = -1;
     expect(() => validateTenantConfig(badClone)).toThrow(/budget_inr/);
+
+    const badCoordClone = structuredClone(raw) as {
+      catalog: Array<Record<string, unknown>>;
+    };
+    badCoordClone.catalog[0].location_lat = 95;
+    expect(() => validateTenantConfig(badCoordClone)).toThrow(/location_lat/);
+
+    const badVideoClone = structuredClone(raw) as {
+      catalog: Array<Record<string, unknown>>;
+    };
+    badVideoClone.catalog[0].video_url = 'http://insecure.example/v.mp4';
+    expect(() => validateTenantConfig(badVideoClone)).toThrow(/video_url/);
   });
 });

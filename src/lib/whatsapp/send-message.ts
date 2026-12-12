@@ -25,6 +25,7 @@ import {
   sendTextMessage,
   sendTemplateMessage,
   sendMediaMessage,
+  sendLocationMessage,
   sendInteractiveButtons,
   sendInteractiveList,
   type MediaKind,
@@ -55,8 +56,26 @@ export const VALID_MESSAGE_TYPES = [
   'text',
   'template',
   'interactive',
+  'location',
   ...MEDIA_KINDS,
 ] as const;
+
+export interface LocationMessagePayload {
+  latitude: number;
+  longitude: number;
+  name: string;
+  address?: string;
+}
+
+export function formatLocationMessageText(loc: LocationMessagePayload): string {
+  return [
+    loc.name.trim(),
+    loc.address?.trim() || null,
+    `${loc.latitude},${loc.longitude}`,
+  ]
+    .filter(Boolean)
+    .join(' - ');
+}
 
 /**
  * Typed failure with a machine `code` and a suggested HTTP `status`.
@@ -99,6 +118,8 @@ export interface SendMessageParams {
   templateMessageParams?: unknown;
   /** Structured payload for `messageType === 'interactive'`. */
   interactivePayload?: InteractiveMessagePayload | null;
+  /** Structured payload for `messageType === 'location'`. */
+  locationPayload?: LocationMessagePayload | null;
   replyToMessageId?: string | null;
   senderId?: string | null;
   /** Marks outbound message as AI-generated (`sender_type: 'bot'`, `ai_generated: true`). */
@@ -145,9 +166,16 @@ export function validateSendMessageParams(params: {
   mediaUrl?: string | null;
   templateName?: string | null;
   interactivePayload?: InteractiveMessagePayload | null;
+  locationPayload?: LocationMessagePayload | null;
 }): void {
-  const { messageType, contentText, mediaUrl, templateName, interactivePayload } =
-    params;
+  const {
+    messageType,
+    contentText,
+    mediaUrl,
+    templateName,
+    interactivePayload,
+    locationPayload,
+  } = params;
 
   if (!messageType) {
     throw new SendMessageError('bad_request', 'message_type is required', 400);
@@ -185,6 +213,28 @@ export function validateSendMessageParams(params: {
     const result = validateInteractivePayload(interactivePayload);
     if (!result.ok) {
       throw new SendMessageError('bad_request', result.error, 400);
+    }
+  }
+
+  if (messageType === 'location') {
+    if (
+      !locationPayload ||
+      typeof locationPayload.latitude !== 'number' ||
+      !Number.isFinite(locationPayload.latitude) ||
+      locationPayload.latitude < -90 ||
+      locationPayload.latitude > 90 ||
+      typeof locationPayload.longitude !== 'number' ||
+      !Number.isFinite(locationPayload.longitude) ||
+      locationPayload.longitude < -180 ||
+      locationPayload.longitude > 180 ||
+      typeof locationPayload.name !== 'string' ||
+      !locationPayload.name.trim()
+    ) {
+      throw new SendMessageError(
+        'bad_request',
+        'location_payload with valid latitude, longitude, and name is required for location messages',
+        400
+      );
     }
   }
 
@@ -228,6 +278,7 @@ export async function sendMessageToConversation(
     templateParams,
     templateMessageParams,
     interactivePayload,
+    locationPayload,
     replyToMessageId,
     aiGenerated,
     preloadedConversation,
@@ -249,6 +300,7 @@ export async function sendMessageToConversation(
     mediaUrl,
     templateName,
     interactivePayload,
+    locationPayload,
   });
 
   const isMediaKind = (MEDIA_KINDS as readonly string[]).includes(messageType);
@@ -423,6 +475,20 @@ export async function sendMessageToConversation(
       });
       return result.messageId;
     }
+    if (messageType === 'location') {
+      const loc = locationPayload!;
+      const result = await sendLocationMessage({
+        phoneNumberId: config.phone_number_id,
+        accessToken,
+        to: phone,
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        name: loc.name,
+        address: loc.address,
+        contextMessageId,
+      });
+      return result.messageId;
+    }
     if (messageType === 'interactive') {
       const p = interactivePayload!;
       if (p.kind === 'buttons') {
@@ -513,13 +579,15 @@ export async function sendMessageToConversation(
   const persistedText =
     messageType === 'interactive'
       ? interactivePayload!.body
-      : messageType === 'template'
-        ? templateContentText(
-            templateRow,
-            templateBodyParams(templateParams, templateMessageParams),
-            contentText
-          )
-        : (contentText ?? null);
+      : messageType === 'location'
+        ? contentText?.trim() || formatLocationMessageText(locationPayload!)
+        : messageType === 'template'
+          ? templateContentText(
+              templateRow,
+              templateBodyParams(templateParams, templateMessageParams),
+              contentText
+            )
+          : (contentText ?? null);
 
   const lastMessageText =
     messageType === 'interactive'

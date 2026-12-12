@@ -771,6 +771,10 @@ export interface CatalogItem {
   area_sqft?: number | null;
   thumbnail_url?: string | null;
   rera_id?: string | null;
+  video_url?: string | null;
+  google_maps_url?: string | null;
+  location_lat?: number | null;
+  location_lng?: number | null;
   created_at: string;
   updated_at: string;
 }

@@ -71,18 +71,26 @@ export function syncVisitStatusToJobStatus(
 }
 
 /**
+ * Allow strict `https:` URLs with no embedded whitespace.
+ */
+export function isValidHttpsUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  try {
+    return new URL(trimmed).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Allow root-relative asset paths (`/properties/...`) or strict `https:` URLs.
  */
 export function isValidThumbnailUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed || /\s/.test(trimmed)) return false;
   if (RELATIVE_PATH_RE.test(trimmed)) return true;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
+  return isValidHttpsUrl(trimmed);
 }
 
 function parseOptionalNullableString(
@@ -199,6 +207,51 @@ export function parseCatalogRealEstateFields(
         };
       } else {
         fields.thumbnail_url = trimmed;
+      }
+    }
+  }
+
+  for (const httpsField of ['video_url', 'google_maps_url'] as const) {
+    if (httpsField in body && body[httpsField] !== undefined) {
+      const v = body[httpsField];
+      if (v === null) {
+        fields[httpsField] = null;
+      } else if (typeof v !== 'string') {
+        return {
+          ok: false,
+          error: `'${httpsField}' must be a string or null`,
+        };
+      } else {
+        const trimmed = v.trim();
+        if (!trimmed) {
+          fields[httpsField] = null;
+        } else if (!isValidHttpsUrl(trimmed)) {
+          return {
+            ok: false,
+            error: `'${httpsField}' must be an https:// URL or null`,
+          };
+        } else {
+          fields[httpsField] = trimmed;
+        }
+      }
+    }
+  }
+
+  for (const [coordField, min, max] of [
+    ['location_lat', -90, 90],
+    ['location_lng', -180, 180],
+  ] as const) {
+    if (coordField in body && body[coordField] !== undefined) {
+      const v = body[coordField];
+      if (v === null) {
+        fields[coordField] = null;
+      } else if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) {
+        return {
+          ok: false,
+          error: `'${coordField}' must be a number between ${min} and ${max}, or null`,
+        };
+      } else {
+        fields[coordField] = v;
       }
     }
   }

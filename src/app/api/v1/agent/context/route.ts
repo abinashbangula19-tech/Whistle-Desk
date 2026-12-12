@@ -62,7 +62,7 @@ export async function GET(request: Request) {
         ctx.supabase
           .from('catalog')
           .select(
-            'id, name, description, job_mode, visiting_or_base_fee, fee_waived_on_service, requires_bill_or_photo, repeat_cycle_days, bhk, budget_inr, locality, listing_type, property_type, area_sqft, thumbnail_url, rera_id',
+            'id, name, description, job_mode, visiting_or_base_fee, fee_waived_on_service, requires_bill_or_photo, repeat_cycle_days, bhk, budget_inr, locality, listing_type, property_type, area_sqft, thumbnail_url, rera_id, video_url, google_maps_url, location_lat, location_lng',
           )
           .eq('account_id', ctx.accountId)
           .eq('is_active', true)

@@ -46,7 +46,11 @@
       "property_type": "apartment",
       "area_sqft": 1540,
       "thumbnail_url": "https://images.unsplash.com/photo-1545324418-cc1a3fa10c00?auto=format&fit=crop&w=800&q=80",
-      "rera_id": "RP/27/2025/01142"
+      "rera_id": "RP/27/2025/01142",
+      "video_url": "https://sdppgmmutxqvmzekmgao.supabase.co/storage/v1/object/public/property-media/walkthroughs/rourkela-property-walkthrough.mp4",
+      "google_maps_url": "https://maps.google.com/?q=22.2275,84.8202",
+      "location_lat": 22.2275,
+      "location_lng": 84.8202
     },
     {
       "name": "Greenwood Residency 2BHK — Chhend Colony",
@@ -64,7 +68,11 @@
       "property_type": "apartment",
       "area_sqft": 1120,
       "thumbnail_url": "https://images.unsplash.com/photo-1560448204-e02f11c3d0e2?auto=format&fit=crop&w=800&q=80",
-      "rera_id": "RP/27/2025/01209"
+      "rera_id": "RP/27/2025/01209",
+      "video_url": "https://sdppgmmutxqvmzekmgao.supabase.co/storage/v1/object/public/property-media/walkthroughs/rourkela-property-walkthrough.mp4",
+      "google_maps_url": "https://maps.google.com/?q=22.2446,84.8058",
+      "location_lat": 22.2446,
+      "location_lng": 84.8058
     },
     {
       "name": "Koel Heights Semi-Furnished 2BHK — Koel Nagar",
@@ -82,7 +90,11 @@
       "property_type": "apartment",
       "area_sqft": 1050,
       "thumbnail_url": "https://images.unsplash.com/photo-1502672260266-1c1ef2d93688?auto=format&fit=crop&w=800&q=80",
-      "rera_id": null
+      "rera_id": null,
+      "video_url": "https://sdppgmmutxqvmzekmgao.supabase.co/storage/v1/object/public/property-media/walkthroughs/rourkela-property-walkthrough.mp4",
+      "google_maps_url": "https://maps.google.com/?q=22.2512,84.8886",
+      "location_lat": 22.2512,
+      "location_lng": 84.8886
     },
     {
       "name": "Shanti Signature Duplex Villa — Civil Township",
@@ -100,7 +112,11 @@
       "property_type": "villa",
       "area_sqft": 2450,
       "thumbnail_url": "https://images.unsplash.com/photo-1613490493576-7fde63acd811?auto=format&fit=crop&w=800&q=80",
-      "rera_id": "RP/27/2024/00984"
+      "rera_id": "RP/27/2024/00984",
+      "video_url": "https://sdppgmmutxqvmzekmgao.supabase.co/storage/v1/object/public/property-media/walkthroughs/rourkela-property-walkthrough.mp4",
+      "google_maps_url": "https://maps.google.com/?q=22.2248,84.8235",
+      "location_lat": 22.2248,
+      "location_lng": 84.8235
     },
     {
       "name": "Basanti Enclave Corner Residential Plot — Basanti Colony",
@@ -118,7 +134,11 @@
       "property_type": "plot",
       "area_sqft": 1800,
       "thumbnail_url": "https://images.unsplash.com/photo-1500382017468-9049fed747ef?auto=format&fit=crop&w=800&q=80",
-      "rera_id": "RP/27/2025/01318"
+      "rera_id": "RP/27/2025/01318",
+      "video_url": "https://sdppgmmutxqvmzekmgao.supabase.co/storage/v1/object/public/property-media/walkthroughs/rourkela-property-walkthrough.mp4",
+      "google_maps_url": "https://maps.google.com/?q=22.2145,84.8321",
+      "location_lat": 22.2145,
+      "location_lng": 84.8321
     },
     {
       "name": "Udit Nagar Main Road Showroom — Udit Nagar",
@@ -136,7 +156,11 @@
       "property_type": "commercial",
       "area_sqft": 1200,
       "thumbnail_url": "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=800&q=80",
-      "rera_id": null
+      "rera_id": null,
+      "video_url": "https://sdppgmmutxqvmzekmgao.supabase.co/storage/v1/object/public/property-media/walkthroughs/rourkela-property-walkthrough.mp4",
+      "google_maps_url": "https://maps.google.com/?q=22.2269,84.8534",
+      "location_lat": 22.2269,
+      "location_lng": 84.8534
     }
   ]
 }

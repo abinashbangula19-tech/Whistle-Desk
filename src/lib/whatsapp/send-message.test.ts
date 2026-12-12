@@ -172,6 +172,7 @@ vi.mock('@/lib/whatsapp/meta-api', async (importOriginal) => ({
   sendTemplateMessage: (...args: unknown[]) =>
     (sendTemplateMessage as unknown as (...a: unknown[]) => unknown)(...args),
   sendMediaMessage: vi.fn(async () => ({ messageId: 'wamid.media' })),
+  sendLocationMessage: vi.fn(async () => ({ messageId: 'wamid.location' })),
   sendInteractiveButtons: vi.fn(async () => ({ messageId: 'wamid.btn' })),
   sendInteractiveList: vi.fn(async () => ({ messageId: 'wamid.list' })),
 }));
@@ -528,5 +529,44 @@ describe('sendMessageToConversation — statuses that beat the insert', () => {
       'acct-1',
       'wamid.text'
     );
+  });
+});
+
+describe('sendMessageToConversation — location messages', () => {
+  it('validates location_payload pre-DB and persists location pin to messages', async () => {
+    await expectSendError(
+      {
+        conversationId: 'cv-1',
+        messageType: 'location',
+        locationPayload: { latitude: 95, longitude: 84.82, name: 'Bad' },
+      },
+      400,
+      /location_payload/
+    );
+
+    const captured: CapturedWrites = {};
+    const result = await sendMessageToConversation(
+      sendPathDb([], captured),
+      'acct-1',
+      {
+        conversationId: 'cv-1',
+        messageType: 'location',
+        aiGenerated: true,
+        locationPayload: {
+          latitude: 22.2275,
+          longitude: 84.8202,
+          name: 'Kalinga Enclave 3BHK',
+          address: 'Civil Township, Rourkela',
+        },
+      }
+    );
+
+    expect(result.whatsappMessageId).toBe('wamid.location');
+    expect(captured.message).toMatchObject({
+      content_type: 'location',
+      content_text: 'Kalinga Enclave 3BHK - Civil Township, Rourkela - 22.2275,84.8202',
+      media_url: null,
+      ai_generated: true,
+    });
   });
 });
