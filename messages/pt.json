@@ -24,7 +24,8 @@
     "notifications": "Notificações",
     "contacts": "Contatos",
     "pipelines": "Pipelines",
-    "jobs": "Serviços",
+    "properties": "Imóveis",
+    "jobs": "Visitas",
     "broadcasts": "Disparos",
     "automations": "Automações",
     "flows": "Fluxos",
@@ -50,7 +51,8 @@
     "notifications": "Notificações",
     "contacts": "Contatos",
     "pipelines": "Pipelines",
-    "jobs": "Serviços",
+    "properties": "Imóveis",
+    "jobs": "Visitas",
     "broadcasts": "Disparos",
     "automations": "Automações",
     "settings": "Configurações",
@@ -2052,6 +2054,10 @@
         "dark": "escuro"
       },
       "themes": {
+        "atelier": {
+          "name": "Atelier Alabastro",
+          "tagline": "Paleta editorial em alabastro quente com verde esmeralda e terracota."
+        },
         "obsidian": {
           "name": "Obsidiana e Zinco",
           "tagline": "Padrão — interface neutra nítida com indicadores semânticos."

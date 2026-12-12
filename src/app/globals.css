@@ -8,6 +8,7 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
+  --font-display: var(--font-display), Georgia, "Times New Roman", serif;
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -48,6 +49,8 @@
   --color-primary-hover: var(--primary-hover);
   --color-primary-soft: var(--primary-soft);
   --color-primary-soft-2: var(--primary-soft-2);
+  --color-terracotta: var(--terracotta);
+  --color-terracotta-soft: var(--terracotta-soft);
   --color-status-good: var(--status-good);
   --color-status-warning: var(--status-warning);
   --color-status-serious: var(--status-serious);
@@ -91,17 +94,53 @@
  * project/Color Themes.html — change one, change the other.
  * ============================================================ */
 
-/* ---- MODE: neutral surfaces (Obsidian & Zinc light default) ---- */
+/* ---- MODE: neutral surfaces (Atelier Alabaster light default) ---- */
 
 :root,
 html[data-mode="light"] {
   color-scheme: light;
+  --background: #F7F5F0;
+  --foreground: #161513;
+  --card: #FFFFFF;
+  --card-2: #EFECE6;
+  --card-foreground: #161513;
+  --popover: #FFFFFF;
+  --popover-foreground: #161513;
+  --secondary: #EFECE6;
+  --secondary-foreground: #161513;
+  --muted: #EFECE6;
+  --muted-foreground: #6B665E;
+  --accent: #EFECE6;
+  --accent-foreground: #161513;
+  --destructive: #B91C1C;
+  --border: #E4DFD5;
+  --input: #E4DFD5;
+  --chart-2: #B4652D;
+  --chart-3: #8A8277;
+  --chart-4: #C7C0B4;
+  --chart-5: #E4DFD5;
+  --radius: 0.5rem;
+  --sidebar: #F2EFE9;
+  --sidebar-foreground: #161513;
+  --sidebar-accent: #FFFFFF;
+  --sidebar-accent-foreground: #161513;
+  --sidebar-border: #E4DFD5;
+  --terracotta: #B4652D;
+  --terracotta-soft: #F9EFE7;
+  --status-good: #14453D;
+  --status-active: #14453D;
+  --status-warning: #B45309;
+  --status-pending: #B45309;
+  --status-serious: #B4652D;
+  --status-critical: #B91C1C;
+  --status-escalated: #B91C1C;
+}
+
+html[data-mode="light"][data-theme="obsidian"] {
   --background: #FAFAFA;
   --foreground: #09090B;
-  --card: #FFFFFF;
   --card-2: #F4F4F5;
   --card-foreground: #09090B;
-  --popover: #FFFFFF;
   --popover-foreground: #09090B;
   --secondary: #F4F4F5;
   --secondary-foreground: #09090B;
@@ -109,26 +148,12 @@ html[data-mode="light"] {
   --muted-foreground: #71717A;
   --accent: #F4F4F5;
   --accent-foreground: #09090B;
-  --destructive: #F43F5E;
   --border: #E4E4E7;
   --input: #E4E4E7;
-  --chart-2: #71717A;
-  --chart-3: #A1A1AA;
-  --chart-4: #D4D4D8;
-  --chart-5: #E4E4E7;
-  --radius: 0.625rem;
   --sidebar: #F4F4F5;
   --sidebar-foreground: #09090B;
-  --sidebar-accent: #FFFFFF;
   --sidebar-accent-foreground: #09090B;
   --sidebar-border: #E4E4E7;
-  --status-good: #10B981;
-  --status-active: #10B981;
-  --status-warning: #F59E0B;
-  --status-pending: #F59E0B;
-  --status-serious: #F97316;
-  --status-critical: #F43F5E;
-  --status-escalated: #F43F5E;
 }
 
 html[data-mode="dark"] {
@@ -153,12 +178,14 @@ html[data-mode="dark"] {
   --chart-3: #52525B;
   --chart-4: #3F3F46;
   --chart-5: #27272A;
-  --radius: 0.625rem;
+  --radius: 0.5rem;
   --sidebar: #09090B;
   --sidebar-foreground: #FAFAFA;
   --sidebar-accent: #18181B;
   --sidebar-accent-foreground: #FAFAFA;
   --sidebar-border: #27272A;
+  --terracotta: #D98A54;
+  --terracotta-soft: rgba(217, 138, 84, 0.14);
   --status-good: #10B981;
   --status-active: #10B981;
   --status-warning: #F59E0B;
@@ -171,6 +198,34 @@ html[data-mode="dark"] {
 /* ---- ACCENT: primary color ---- */
 
 :root,
+html[data-theme="atelier"] {
+  --primary: #14453D;
+  --primary-foreground: #FFFFFF;
+  --primary-hover: #0F352F;
+  --primary-soft: #EAF1EE;
+  --primary-soft-2: #D4E4DD;
+  --ring: #14453D;
+  --chart-1: #14453D;
+  --chart-2: #B4652D;
+  --sidebar-primary: #14453D;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-ring: #14453D;
+}
+
+html[data-mode="dark"][data-theme="atelier"] {
+  --primary: #4EA898;
+  --primary-foreground: #091B18;
+  --primary-hover: #63BAA9;
+  --primary-soft: rgba(78, 168, 152, 0.14);
+  --primary-soft-2: rgba(78, 168, 152, 0.24);
+  --ring: #4EA898;
+  --chart-1: #4EA898;
+  --chart-2: #D98A54;
+  --sidebar-primary: #4EA898;
+  --sidebar-primary-foreground: #091B18;
+  --sidebar-ring: #4EA898;
+}
+
 html[data-theme="obsidian"] {
   --primary: #18181B;
   --primary-foreground: #FFFFFF;

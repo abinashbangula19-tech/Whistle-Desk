@@ -14,6 +14,7 @@
  */
 
 export const THEME_IDS = [
+  "atelier",
   "obsidian",
   "emerald",
   "violet",
@@ -24,9 +25,9 @@ export const THEME_IDS = [
 
 export type ThemeId = (typeof THEME_IDS)[number];
 
-export const DEFAULT_THEME: ThemeId = "obsidian";
+export const DEFAULT_THEME: ThemeId = "atelier";
 
-export const STORAGE_KEY = "wacrm.theme.v2";
+export const STORAGE_KEY = "wacrm.theme.v3";
 
 /**
  * MODE — the light/dark dimension, orthogonal to the accent theme.
@@ -68,6 +69,12 @@ export interface ThemeMeta {
 }
 
 export const THEMES: ReadonlyArray<ThemeMeta> = [
+  {
+    id: "atelier",
+    name: "Atelier Alabaster",
+    tagline: "Warm alabaster editorial canvas with deep forest emerald and terracotta.",
+    swatch: "#14453D",
+  },
   {
     id: "obsidian",
     name: "Obsidian & Zinc",

@@ -2,24 +2,20 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BellRing,
-  Bot,
-  CalendarCheck2,
-  CalendarClock,
+  Check,
+  ChevronDown,
   Loader2,
   MapPin,
   MessageCircle,
   Phone,
   Plus,
   RefreshCw,
-  UserRoundCheck,
-  Wrench,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { PropertyThumbnail } from '@/components/real-estate/property-thumbnail';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -28,18 +24,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/hooks/use-auth';
 import { useCan } from '@/hooks/use-can';
@@ -55,19 +50,46 @@ import {
   windowSlotToRangeIso,
   type JobsRange,
 } from '@/lib/field-service/schedule';
+import {
+  formatAreaSqft,
+  formatInrPrice,
+  LEAD_TEMPERATURE_META,
+  resolveEffectiveVisitStatus,
+  VISIT_STATUS_META,
+} from '@/lib/real-estate/format';
+import {
+  LEAD_TEMPERATURES,
+  syncVisitStatusToJobStatus,
+  VISIT_STATUSES,
+} from '@/lib/real-estate/validation';
 import { createClient } from '@/lib/supabase/client';
 import { cn } from '@/lib/utils';
 import type {
   CatalogItem,
-  JobMode,
+  LeadTemperature,
+  ListingType,
+  PropertyType,
   ServiceJob,
-  ServiceJobStatus,
+  VisitStatus,
   WorkingHours,
 } from '@/types';
 
+interface HydratedPropertySummary {
+  id: string;
+  name: string;
+  bhk?: string | null;
+  budget_inr?: number | null;
+  locality?: string | null;
+  listing_type?: ListingType | null;
+  property_type?: PropertyType | null;
+  area_sqft?: number | null;
+  thumbnail_url?: string | null;
+  rera_id?: string | null;
+}
+
 interface HydratedJob extends ServiceJob {
   contact?: { id: string; name: string | null; phone: string } | null;
-  catalog?: { id: string; name: string } | null;
+  catalog?: HydratedPropertySummary | null;
 }
 
 interface ContactOption {
@@ -92,81 +114,123 @@ const RANGE_OPTIONS: { value: JobsRange; label: string }[] = [
   { value: 'all', label: 'All' },
 ];
 
-const STATUS_OPTIONS: { value: ServiceJobStatus; label: string }[] = [
-  { value: 'scheduled', label: 'Scheduled' },
-  { value: 'en_route', label: 'En route' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'cancelled', label: 'Cancelled' },
+const TEMP_FILTERS: { value: '' | LeadTemperature; label: string }[] = [
+  { value: '', label: 'All Leads' },
+  { value: 'hot', label: 'Hot' },
+  { value: 'warm', label: 'Warm' },
+  { value: 'cold', label: 'Cold' },
 ];
 
-function statusBadgeClass(status: ServiceJobStatus): string {
-  switch (status) {
-    case 'scheduled':
-      return 'border-amber-500/40 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-400';
-    case 'en_route':
-      return 'border-amber-500/50 bg-amber-100/80 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300';
-    case 'completed':
-      return 'border-emerald-500/40 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400';
-    case 'cancelled':
-      return 'border-rose-500/30 bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-400';
-  }
-}
-
-function statusPillClass(status: ServiceJobStatus, active: boolean): string {
-  if (active) {
-    return cn(
-      statusBadgeClass(status),
-      'ring-1 ring-current/30 font-semibold shadow-2xs',
-    );
-  }
-  return 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground';
-}
-
-function formatInrFee(fee: number | undefined): string | null {
-  if (fee == null || !Number.isFinite(fee)) return null;
-  return `₹${fee.toLocaleString('en-IN')}`;
-}
-
-function JobStatusPills({
+function VisitStatusDropdown({
   job,
   disabled,
   onSelect,
-  compact = false,
 }: {
   job: HydratedJob;
   disabled: boolean;
-  onSelect: (job: HydratedJob, nextStatus: ServiceJobStatus) => void;
-  compact?: boolean;
+  onSelect: (job: HydratedJob, nextVisitStatus: VisitStatus) => void;
 }) {
+  const effective = resolveEffectiveVisitStatus(job);
+  const meta = VISIT_STATUS_META[effective];
+
   return (
-    <div
-      role="group"
-      aria-label={`Status for ${job.contact?.name || 'service job'}`}
-      className={cn(
-        'grid grid-cols-2 gap-1.5',
-        compact && 'min-w-[172px]',
-      )}
-    >
-      {STATUS_OPTIONS.map((opt) => {
-        const active = job.status === opt.value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            disabled={disabled}
-            aria-pressed={active}
-            onClick={() => onSelect(job, opt.value)}
-            className={cn(
-              'inline-flex items-center justify-center rounded-md border px-2 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-60',
-              compact ? 'h-7 text-[11px]' : 'min-h-[36px] font-medium',
-              statusPillClass(opt.value, active),
-            )}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        aria-label={`Visit status for ${job.contact?.name || 'buyer'}: ${meta.label}`}
+        className={cn(
+          'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60',
+          meta.pillClass,
+        )}
+      >
+        <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dotClass)} />
+        <span>{meta.label}</span>
+        <ChevronDown className="h-3 w-3 opacity-70" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-44">
+        {VISIT_STATUSES.map((statusOption) => {
+          const optMeta = VISIT_STATUS_META[statusOption];
+          const isCurrent = effective === statusOption;
+          return (
+            <DropdownMenuItem
+              key={statusOption}
+              onClick={() => onSelect(job, statusOption)}
+              className="flex items-center justify-between gap-2 text-xs"
+            >
+              <span className="flex items-center gap-2">
+                <span className={cn('h-1.5 w-1.5 rounded-full', optMeta.dotClass)} />
+                <span>{optMeta.label}</span>
+              </span>
+              {isCurrent ? <Check className="h-3.5 w-3.5 text-primary" /> : null}
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function LeadTemperatureDropdown({
+  job,
+  disabled,
+  onSelect,
+}: {
+  job: HydratedJob;
+  disabled: boolean;
+  onSelect: (job: HydratedJob, nextTemp: LeadTemperature | null) => void;
+}) {
+  const current = job.lead_temperature ?? null;
+  const meta = current ? LEAD_TEMPERATURE_META[current] : null;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        disabled={disabled}
+        aria-label={`Lead temperature for ${job.contact?.name || 'buyer'}`}
+        className={cn(
+          'inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60',
+          meta
+            ? meta.pillClass
+            : 'border-dashed border-border bg-background text-muted-foreground hover:bg-muted',
+        )}
+      >
+        {meta ? (
+          <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', meta.dotClass)} />
+        ) : null}
+        <span>{meta ? `${meta.label} Lead` : 'Set temp'}</span>
+        <ChevronDown className="h-2.5 w-2.5 opacity-60" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-36">
+        {LEAD_TEMPERATURES.map((temp) => {
+          const optMeta = LEAD_TEMPERATURE_META[temp];
+          const active = current === temp;
+          return (
+            <DropdownMenuItem
+              key={temp}
+              onClick={() => onSelect(job, temp)}
+              className="flex items-center justify-between gap-2 text-xs"
+            >
+              <span className="flex items-center gap-2">
+                <span className={cn('h-1.5 w-1.5 rounded-full', optMeta.dotClass)} />
+                <span>{optMeta.label}</span>
+              </span>
+              {active ? <Check className="h-3.5 w-3.5 text-primary" /> : null}
+            </DropdownMenuItem>
+          );
+        })}
+        {current ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={() => onSelect(job, null)}
+              className="text-xs text-muted-foreground"
+            >
+              Clear temperature
+            </DropdownMenuItem>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -175,8 +239,11 @@ export default function JobsPage() {
   const canEditJobs = useCan('send-messages');
 
   const [range, setRange] = useState<JobsRange>('upcoming');
-  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [visitStatusFilter, setVisitStatusFilter] = useState<string>('');
+  const [tempFilter, setTempFilter] = useState<'' | LeadTemperature>('');
+
   const [jobs, setJobs] = useState<HydratedJob[]>([]);
+  const [allJobs, setAllJobs] = useState<HydratedJob[]>([]);
   const [timeZone, setTimeZone] = useState<string>(DEFAULT_TIMEZONE);
   const [workingHours, setWorkingHours] = useState<WorkingHours | null>(null);
   const [servicePincodes, setServicePincodes] = useState<string[]>([]);
@@ -184,9 +251,9 @@ export default function JobsPage() {
   const [metrics, setMetrics] = useState<JobsMetrics | null>(null);
   const [metricsLoading, setMetricsLoading] = useState(true);
   const [pendingJobIds, setPendingJobIds] = useState<Record<string, boolean>>({});
-  const [techDrafts, setTechDrafts] = useState<Record<string, string>>({});
+  const [brokerDrafts, setBrokerDrafts] = useState<Record<string, string>>({});
 
-  // Modal & fee lookup state
+  // Modal & property catalog lookup state
   const [modalOpen, setModalOpen] = useState(false);
   const [contacts, setContacts] = useState<ContactOption[]>([]);
   const [allCatalogItems, setAllCatalogItems] = useState<CatalogItem[]>([]);
@@ -198,61 +265,72 @@ export default function JobsPage() {
     [allCatalogItems],
   );
 
-  const catalogFeeById = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const item of allCatalogItems) {
-      map.set(item.id, item.visiting_or_base_fee);
-    }
-    return map;
-  }, [allCatalogItems]);
-
   const availableWindows = useMemo(() => {
     const w = workingHours?.windows;
     return w && w.length > 0 ? w : DEFAULT_WORKING_WINDOWS;
   }, [workingHours]);
 
+  // Modal form state
   const [contactId, setContactId] = useState('');
   const [catalogId, setCatalogId] = useState('');
-  const [jobMode, setJobMode] = useState<JobMode>('dispatch');
   const [visitDate, setVisitDate] = useState(() =>
     getZonedDateString(Date.now(), DEFAULT_TIMEZONE),
   );
   const [windowSlot, setWindowSlot] = useState(DEFAULT_WORKING_WINDOWS[0]);
   const [addressText, setAddressText] = useState('');
   const [pincode, setPincode] = useState('');
-  const [equipmentSummary, setEquipmentSummary] = useState('');
-  const [assignedTechName, setAssignedTechName] = useState('');
+  const [requirementSummary, setRequirementSummary] = useState('');
+  const [assignedBroker, setAssignedBroker] = useState('');
+  const [leadTemperature, setLeadTemperature] = useState<LeadTemperature>('warm');
+  const [initialVisitStatus, setInitialVisitStatus] =
+    useState<VisitStatus>('scheduled');
   const [notes, setNotes] = useState('');
 
   const loadJobs = useCallback(async () => {
     setLoading(true);
     try {
       const params = new URLSearchParams({ range });
-      if (statusFilter) params.set('status', statusFilter);
-      const res = await fetch(`/api/jobs?${params.toString()}`, {
-        cache: 'no-store',
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data?.error ?? 'Failed to load service jobs');
+      const [filteredRes, allRes] = await Promise.all([
+        fetch(`/api/jobs?${params.toString()}`, { cache: 'no-store' }),
+        range === 'all'
+          ? Promise.resolve(null)
+          : fetch('/api/jobs?range=all', { cache: 'no-store' }),
+      ]);
+
+      const data = await filteredRes.json().catch(() => ({}));
+      if (!filteredRes.ok) {
+        toast.error(data?.error ?? 'Failed to load site visits');
         return;
       }
+
       const nextJobs = (data.jobs ?? []) as HydratedJob[];
       setJobs(nextJobs);
       setTimeZone(data.timezone || DEFAULT_TIMEZONE);
       setWorkingHours(data.working_hours ?? null);
       setServicePincodes(data.service_pincodes ?? []);
+
+      if (allRes) {
+        const allData = await allRes.json().catch(() => ({}));
+        if (allRes.ok && Array.isArray(allData?.jobs)) {
+          setAllJobs(allData.jobs as HydratedJob[]);
+        } else {
+          setAllJobs(nextJobs);
+        }
+      } else {
+        setAllJobs(nextJobs);
+      }
+
       const drafts: Record<string, string> = {};
       for (const j of nextJobs) {
         drafts[j.id] = j.assigned_tech_name ?? '';
       }
-      setTechDrafts(drafts);
+      setBrokerDrafts(drafts);
     } catch {
-      toast.error('Network error loading service jobs');
+      toast.error('Network error loading site visits');
     } finally {
       setLoading(false);
     }
-  }, [range, statusFilter]);
+  }, [range]);
 
   const loadMetrics = useCallback(async () => {
     setMetricsLoading(true);
@@ -263,7 +341,7 @@ export default function JobsPage() {
         setMetrics(data as JobsMetrics);
       }
     } catch {
-      // Non-blocking summary strip; keep table usable even if metrics fail.
+      // Non-blocking summary strip.
     } finally {
       setMetricsLoading(false);
     }
@@ -277,7 +355,7 @@ export default function JobsPage() {
         setAllCatalogItems(data.items as CatalogItem[]);
       }
     } catch {
-      // Non-blocking fee lookup; jobs board works without catalog prices.
+      // Non-blocking inventory lookup.
     }
   }, []);
 
@@ -324,13 +402,14 @@ export default function JobsPage() {
     setFormError(null);
     setContactId('');
     setCatalogId('');
-    setJobMode('dispatch');
     setVisitDate(getZonedDateString(Date.now(), timeZone));
     setWindowSlot(availableWindows[0] ?? DEFAULT_WORKING_WINDOWS[0]);
     setAddressText('');
     setPincode('');
-    setEquipmentSummary('');
-    setAssignedTechName('');
+    setRequirementSummary('');
+    setAssignedBroker('');
+    setLeadTemperature('warm');
+    setInitialVisitStatus('scheduled');
     setNotes('');
     setModalOpen(true);
     void loadModalOptions();
@@ -343,6 +422,15 @@ export default function JobsPage() {
       delete next[jobId];
       return next;
     });
+  }, []);
+
+  const syncUpdatedJob = useCallback((updated: HydratedJob) => {
+    setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+    setAllJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+    setBrokerDrafts((prev) => ({
+      ...prev,
+      [updated.id]: updated.assigned_tech_name ?? '',
+    }));
   }, []);
 
   const patchJob = async (
@@ -358,93 +446,124 @@ export default function JobsPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(data?.error ?? 'Failed to update job');
+        toast.error(data?.error ?? 'Failed to update site visit');
         return false;
       }
-      const updated = data.job as HydratedJob;
-      setJobs((prev) => prev.map((j) => (j.id === jobId ? updated : j)));
-      setTechDrafts((prev) => ({
-        ...prev,
-        [jobId]: updated.assigned_tech_name ?? '',
-      }));
+      if (data?.job) {
+        syncUpdatedJob(data.job as HydratedJob);
+      }
       void loadMetrics();
       return true;
     } catch {
-      toast.error('Network error updating job');
+      toast.error('Network error updating site visit');
       return false;
     } finally {
       setJobPending(jobId, false);
     }
   };
 
-  const handleStatusUpdate = useCallback(
-    async (job: HydratedJob, nextStatus: ServiceJobStatus) => {
-      if (!canEditJobs || job.status === nextStatus || pendingJobIds[job.id]) {
+  const handleVisitStatusUpdate = useCallback(
+    async (job: HydratedJob, nextVisitStatus: VisitStatus) => {
+      const current = resolveEffectiveVisitStatus(job);
+      if (!canEditJobs || current === nextVisitStatus || pendingJobIds[job.id]) {
         return;
       }
       const previousJob = job;
+      const optimistic: HydratedJob = {
+        ...job,
+        visit_status: nextVisitStatus,
+        status: syncVisitStatusToJobStatus(nextVisitStatus),
+      };
 
-      // Optimistic status update so field technicians get instant feedback.
-      setJobs((prev) =>
-        prev.map((j) => (j.id === job.id ? { ...j, status: nextStatus } : j)),
-      );
+      syncUpdatedJob(optimistic);
       setJobPending(job.id, true);
 
       try {
         const res = await fetch(`/api/jobs/${job.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ status: nextStatus }),
+          body: JSON.stringify({ visit_status: nextVisitStatus }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          setJobs((prev) =>
-            prev.map((j) => (j.id === job.id ? previousJob : j)),
-          );
-          toast.error(data?.error ?? 'Failed to update job status');
+          syncUpdatedJob(previousJob);
+          toast.error(data?.error ?? 'Failed to update visit status');
           return;
         }
         if (data?.job) {
-          const updated = data.job as HydratedJob;
-          setJobs((prev) =>
-            prev.map((j) => (j.id === job.id ? updated : j)),
-          );
+          syncUpdatedJob(data.job as HydratedJob);
         }
         void loadMetrics();
       } catch {
-        setJobs((prev) =>
-          prev.map((j) => (j.id === job.id ? previousJob : j)),
-        );
-        toast.error('Network error updating job status');
+        syncUpdatedJob(previousJob);
+        toast.error('Network error updating visit status');
       } finally {
         setJobPending(job.id, false);
       }
     },
-    [canEditJobs, pendingJobIds, setJobPending, loadMetrics],
+    [canEditJobs, pendingJobIds, setJobPending, syncUpdatedJob, loadMetrics],
   );
 
-  const handleTechSave = async (job: HydratedJob) => {
+  const handleLeadTempUpdate = useCallback(
+    async (job: HydratedJob, nextTemp: LeadTemperature | null) => {
+      if (
+        !canEditJobs ||
+        (job.lead_temperature ?? null) === nextTemp ||
+        pendingJobIds[job.id]
+      ) {
+        return;
+      }
+      const previousJob = job;
+      syncUpdatedJob({ ...job, lead_temperature: nextTemp });
+      setJobPending(job.id, true);
+
+      try {
+        const res = await fetch(`/api/jobs/${job.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lead_temperature: nextTemp }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          syncUpdatedJob(previousJob);
+          toast.error(data?.error ?? 'Failed to update lead temperature');
+          return;
+        }
+        if (data?.job) {
+          syncUpdatedJob(data.job as HydratedJob);
+        }
+      } catch {
+        syncUpdatedJob(previousJob);
+        toast.error('Network error updating lead temperature');
+      } finally {
+        setJobPending(job.id, false);
+      }
+    },
+    [canEditJobs, pendingJobIds, setJobPending, syncUpdatedJob],
+  );
+
+  const handleBrokerSave = async (job: HydratedJob) => {
     if (!canEditJobs) return;
-    const nextVal = (techDrafts[job.id] ?? '').trim();
+    const nextVal = (brokerDrafts[job.id] ?? '').trim();
     const prevVal = (job.assigned_tech_name ?? '').trim();
     if (nextVal === prevVal) return;
     const ok = await patchJob(job.id, {
-      assigned_tech_name: nextVal || null,
+      assigned_broker: nextVal || null,
     });
-    if (ok) toast.success('Technician updated');
+    if (ok) toast.success('Assigned broker updated');
   };
 
-  const handleCreateJob = async (e: React.FormEvent) => {
+  const handleCreateVisit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
 
     const converted = windowSlotToRangeIso(visitDate, windowSlot, timeZone);
     if (!converted) {
-      setFormError('Select a valid date and arrival window.');
+      setFormError('Select a valid date and visit window.');
       return;
     }
     if (!addressText.trim() || !pincode.trim()) {
-      setFormError('Address and pincode are required.');
+      setFormError('Site address and pincode are required.');
       return;
     }
 
@@ -456,13 +575,15 @@ export default function JobsPage() {
         body: JSON.stringify({
           contact_id: contactId || null,
           catalog_id: catalogId || null,
-          job_mode: jobMode,
+          job_mode: 'site_survey',
           window_start: converted.window_start,
           window_end: converted.window_end,
           address_text: addressText.trim(),
           pincode: pincode.trim(),
-          equipment_summary: equipmentSummary.trim() || undefined,
-          assigned_tech_name: assignedTechName.trim() || undefined,
+          equipment_summary: requirementSummary.trim() || undefined,
+          assigned_broker: assignedBroker.trim() || undefined,
+          lead_temperature: leadTemperature,
+          visit_status: initialVisitStatus,
           notes: notes.trim() || undefined,
         }),
       });
@@ -473,8 +594,8 @@ export default function JobsPage() {
           const max = data?.details?.max_jobs_per_window;
           setFormError(
             active != null && max != null
-              ? `Arrival window is full (${active}/${max} jobs booked). Pick another slot or date.`
-              : 'Arrival window is full. Pick another slot or date.',
+              ? `Visit window is full (${active}/${max} visits booked). Pick another slot or date.`
+              : 'Visit window is full. Pick another slot or date.',
           );
         } else if (data?.error === 'OUT_OF_SERVICE_AREA') {
           setFormError(
@@ -483,37 +604,110 @@ export default function JobsPage() {
               : `Pincode "${pincode.trim()}" is outside your serviceable area.`,
           );
         } else {
-          setFormError(data?.error ?? 'Failed to schedule job');
+          setFormError(data?.error ?? 'Failed to schedule site visit');
         }
         return;
       }
 
-      toast.success('Service job scheduled');
+      toast.success('Site visit scheduled');
       setModalOpen(false);
       await Promise.all([loadJobs(), loadMetrics()]);
     } catch {
-      setFormError('Network error scheduling job');
+      setFormError('Network error scheduling site visit');
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Client-side filter for granular visit_status + lead_temperature
+  const filteredJobs = useMemo(() => {
+    return jobs.filter((job) => {
+      if (visitStatusFilter) {
+        if (resolveEffectiveVisitStatus(job) !== visitStatusFilter) return false;
+      }
+      if (tempFilter) {
+        if (job.lead_temperature !== tempFilter) return false;
+      }
+      return true;
+    });
+  }, [jobs, visitStatusFilter, tempFilter]);
+
+  // Editorial Ledger Strip aggregates
+  const ledger = useMemo(() => {
+    const ledgerSource = allJobs.length > 0 ? allJobs : jobs;
+    let scheduledCount = 0;
+    let hotCount = 0;
+    let warmCount = 0;
+    let buyVisitBudgetSum = 0;
+    let buyVisitCount = 0;
+
+    for (const job of ledgerSource) {
+      const eff = resolveEffectiveVisitStatus(job);
+      if (eff === 'scheduled' || eff === 'confirmed' || eff === 'rescheduled') {
+        scheduledCount += 1;
+      }
+      if (eff !== 'cancelled' && eff !== 'no_show') {
+        if (job.lead_temperature === 'hot') hotCount += 1;
+        if (job.lead_temperature === 'warm') warmCount += 1;
+
+        const budget = job.catalog?.budget_inr;
+        if (
+          typeof budget === 'number' &&
+          Number.isFinite(budget) &&
+          budget > 0 &&
+          job.catalog?.listing_type !== 'rent'
+        ) {
+          buyVisitBudgetSum += budget;
+          buyVisitCount += 1;
+        }
+      }
+    }
+
+    const activeListings = catalogItems.length;
+    const buyListings = catalogItems.filter(
+      (i) => i.listing_type !== 'rent',
+    ).length;
+    const rentListings = catalogItems.filter(
+      (i) => i.listing_type === 'rent',
+    ).length;
+    const inventoryBuySum = catalogItems.reduce((sum, item) => {
+      if (item.listing_type === 'rent') return sum;
+      return sum + (item.budget_inr ?? 0);
+    }, 0);
+
+    const pipelineAmount =
+      buyVisitBudgetSum > 0 ? buyVisitBudgetSum : inventoryBuySum;
+    const pipelineBasis =
+      buyVisitCount > 0
+        ? `${buyVisitCount} active buy ${buyVisitCount === 1 ? 'visit' : 'visits'}`
+        : `${buyListings} active buy ${buyListings === 1 ? 'listing' : 'listings'}`;
+
+    return {
+      scheduledCount,
+      hotCount,
+      warmCount,
+      activeListings,
+      buyListings,
+      rentListings,
+      pipelineLabel: formatInrPrice(pipelineAmount, 'buy') ?? '₹0',
+      pipelineBasis,
+    };
+  }, [allJobs, jobs, catalogItems]);
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto max-w-7xl space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <CalendarClock className="h-5 w-5 text-primary" />
-            <h1 className="text-xl font-bold tracking-tight text-foreground">
-              Service Jobs
-            </h1>
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            Arrival windows shown in {timeZone}
+          <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+            Brokerage Desk · {timeZone}
           </p>
+          <h2 className="mt-1 font-display text-3xl font-normal tracking-normal text-foreground sm:text-4xl">
+            Site Visits
+          </h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <Button
             type="button"
             variant="outline"
@@ -521,6 +715,7 @@ export default function JobsPage() {
             onClick={() => {
               void loadJobs();
               void loadMetrics();
+              void loadCatalog();
             }}
             disabled={loading}
           >
@@ -533,568 +728,396 @@ export default function JobsPage() {
             type="button"
             size="sm"
             canAct={canEditJobs}
-            gateReason="Agents and above can schedule service jobs"
+            gateReason="Agents and above can schedule site visits"
             onClick={openAddModal}
           >
             <Plus className="mr-1.5 h-4 w-4" />
-            Add Manual Job
+            Schedule Visit
           </GatedButton>
         </div>
       </div>
 
-      {/* Owner ROI & Automation Summary Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card className="min-w-0">
-          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
-            <div className="min-w-0 space-y-1">
-              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
-                Auto-Booked Jobs
+      {/* Editorial Ledger Strip */}
+      <section
+        aria-label="Site visits ledger"
+        className="overflow-hidden rounded-xl border border-border bg-card"
+      >
+        <div className="grid grid-cols-2 lg:grid-cols-4">
+          <div className="border-r border-b border-border px-5 py-4 lg:border-b-0">
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+              Scheduled Visits
+            </p>
+            {loading && allJobs.length === 0 ? (
+              <Skeleton className="mt-2 h-9 w-16" />
+            ) : (
+              <p className="mt-1.5 font-display text-3xl font-normal tabular-nums text-foreground sm:text-4xl">
+                {ledger.scheduledCount}
               </p>
-              {metricsLoading && !metrics ? (
-                <>
-                  <Skeleton className="h-7 w-14" />
-                  <Skeleton className="h-3 w-24" />
-                </>
-              ) : (
-                <>
-                  <p className="text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
-                    {metrics?.auto_booked_jobs ?? 0}
-                  </p>
-                  <p className="truncate text-[11px] tabular-nums text-muted-foreground">
-                    {metrics && metrics.auto_booked_value_inr > 0
-                      ? `₹${metrics.auto_booked_value_inr.toLocaleString('en-IN')} quoted · ${metrics.window_days}d`
-                      : `WhatsApp AI · last ${metrics?.window_days ?? 30}d`}
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="shrink-0 rounded-md bg-emerald-500/10 p-1.5 text-emerald-600 dark:text-emerald-400 sm:p-2">
-              <CalendarCheck2 className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+            )}
+            <p className="mt-1 truncate text-xs tabular-nums text-muted-foreground">
+              {metricsLoading && !metrics
+                ? 'WhatsApp AI · 30d'
+                : `${metrics?.auto_booked_jobs ?? 0} AI-booked · ${metrics?.window_days ?? 30}d`}
+            </p>
+          </div>
 
-        <Card className="min-w-0">
-          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
-            <div className="min-w-0 space-y-1">
-              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
-                AI Replies Sent
+          <div className="border-b border-border px-5 py-4 lg:border-r lg:border-b-0">
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+              Hot Leads
+            </p>
+            {loading && allJobs.length === 0 ? (
+              <Skeleton className="mt-2 h-9 w-16" />
+            ) : (
+              <p
+                className={cn(
+                  'mt-1.5 font-display text-3xl font-normal tabular-nums sm:text-4xl',
+                  ledger.hotCount > 0 ? 'text-terracotta' : 'text-foreground',
+                )}
+              >
+                {ledger.hotCount}
               </p>
-              {metricsLoading && !metrics ? (
-                <>
-                  <Skeleton className="h-7 w-14" />
-                  <Skeleton className="h-3 w-24" />
-                </>
-              ) : (
-                <>
-                  <p className="text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
-                    {metrics?.ai_replies_sent ?? 0}
-                  </p>
-                  <p className="truncate text-[11px] tabular-nums text-muted-foreground">
-                    Automated WhatsApp · {metrics?.window_days ?? 30}d
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="shrink-0 rounded-md bg-primary-soft p-1.5 text-primary sm:p-2">
-              <Bot className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+            )}
+            <p className="mt-1 truncate text-xs tabular-nums text-muted-foreground">
+              {ledger.warmCount} warm · {metrics?.human_escalations ?? 0} escalated
+            </p>
+          </div>
 
-        <Card className="min-w-0">
-          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
-            <div className="min-w-0 space-y-1">
-              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
-                Lifecycle Nudges Sent
+          <div className="border-r border-border px-5 py-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+              Active Inventory
+            </p>
+            <p className="mt-1.5 font-display text-3xl font-normal tabular-nums text-foreground sm:text-4xl">
+              {ledger.activeListings}
+            </p>
+            <p className="mt-1 truncate text-xs tabular-nums text-muted-foreground">
+              {ledger.buyListings} buy · {ledger.rentListings} rent
+            </p>
+          </div>
+
+          <div className="px-5 py-4">
+            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+              Pipeline Value
+            </p>
+            {loading && allJobs.length === 0 ? (
+              <Skeleton className="mt-2 h-9 w-24" />
+            ) : (
+              <p className="mt-1.5 font-display text-3xl font-normal tabular-nums text-foreground sm:text-4xl">
+                {ledger.pipelineLabel}
               </p>
-              {metricsLoading && !metrics ? (
-                <>
-                  <Skeleton className="h-7 w-14" />
-                  <Skeleton className="h-3 w-24" />
-                </>
-              ) : (
-                <>
-                  <p className="text-xl font-bold tracking-tight tabular-nums text-foreground sm:text-2xl">
-                    {metrics?.lifecycle_nudges_sent ?? 0}
-                  </p>
-                  <p className="truncate text-[11px] tabular-nums text-muted-foreground">
-                    Reminders &amp; follow-ups · {metrics?.window_days ?? 30}d
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="shrink-0 rounded-md bg-amber-500/10 p-1.5 text-amber-600 dark:text-amber-400 sm:p-2">
-              <BellRing className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
+            )}
+            <p className="mt-1 truncate text-xs tabular-nums text-muted-foreground">
+              {ledger.pipelineBasis}
+            </p>
+          </div>
+        </div>
+      </section>
 
-        <Card className="min-w-0">
-          <CardContent className="flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4">
-            <div className="min-w-0 space-y-1">
-              <p className="truncate text-[11px] font-medium text-muted-foreground sm:text-xs">
-                Human Escalations
-              </p>
-              {metricsLoading && !metrics ? (
-                <>
-                  <Skeleton className="h-7 w-14" />
-                  <Skeleton className="h-3 w-24" />
-                </>
-              ) : (
-                <>
-                  <p
-                    className={cn(
-                      'text-xl font-bold tracking-tight tabular-nums sm:text-2xl',
-                      (metrics?.human_escalations ?? 0) > 0
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-foreground',
-                    )}
-                  >
-                    {metrics?.human_escalations ?? 0}
-                  </p>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    Paused conversations (AI off)
-                  </p>
-                </>
-              )}
-            </div>
-            <div className="shrink-0 rounded-md bg-rose-500/10 p-1.5 text-rose-600 dark:text-rose-400 sm:p-2">
-              <UserRoundCheck className="h-4 w-4" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Filter bar */}
+      {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
-          {RANGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => setRange(opt.value)}
-              className={cn(
-                'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                range === opt.value
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-              )}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
+            {RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setRange(opt.value)}
+                className={cn(
+                  'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                  range === opt.value
+                    ? 'bg-primary text-primary-foreground'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
+            {TEMP_FILTERS.map((opt) => (
+              <button
+                key={opt.value || 'all'}
+                type="button"
+                onClick={() => setTempFilter(opt.value)}
+                className={cn(
+                  'rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  tempFilter === opt.value
+                    ? opt.value === 'hot'
+                      ? 'bg-terracotta-soft text-terracotta'
+                      : 'bg-muted text-foreground'
+                    : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
-          <Label htmlFor="jobs-status-filter" className="text-xs text-muted-foreground">
-            Status
+          <Label
+            htmlFor="visits-status-filter"
+            className="text-xs text-muted-foreground"
+          >
+            Stage
           </Label>
           <select
-            id="jobs-status-filter"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-8 rounded-md border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary"
+            id="visits-status-filter"
+            value={visitStatusFilter}
+            onChange={(e) => setVisitStatusFilter(e.target.value)}
+            className="h-8 rounded-md border border-input bg-card px-2.5 text-xs text-foreground outline-none focus:border-primary"
           >
-            <option value="">All statuses</option>
-            {STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
+            <option value="">All stages</option>
+            {VISIT_STATUSES.map((statusOption) => (
+              <option key={statusOption} value={statusOption}>
+                {VISIT_STATUS_META[statusOption].label}
               </option>
             ))}
           </select>
         </div>
       </div>
 
-      {/* Responsive Jobs Board: stacked cards on mobile (<md), full table on desktop */}
+      {/* Site Visits Ledger List */}
       {loading ? (
-        <>
-          <div className="space-y-3 md:hidden" aria-busy="true" aria-label="Loading jobs">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <Card key={i}>
-                <CardContent className="space-y-3 p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <Skeleton className="h-5 w-20 rounded-full" />
-                    <Skeleton className="h-4 w-32" />
-                    <Skeleton className="h-5 w-12 rounded-md" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Skeleton className="h-4 w-40" />
-                    <Skeleton className="h-3.5 w-28" />
-                  </div>
-                  <Skeleton className="h-3.5 w-full" />
-                  <Skeleton className="h-3.5 w-3/4" />
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <Skeleton className="h-10 w-full rounded-md" />
-                    <Skeleton className="h-10 w-full rounded-md" />
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-
-          <Card className="hidden md:block" aria-busy="true" aria-label="Loading jobs">
-            <CardContent className="divide-y divide-border p-0">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <div key={i} className="grid grid-cols-8 items-center gap-4 px-4 py-3.5">
-                  <Skeleton className="h-4 w-24" />
-                  <Skeleton className="h-4 w-28" />
-                  <Skeleton className="h-4 w-28" />
-                  <Skeleton className="h-4 w-24" />
-                  <Skeleton className="h-4 w-32" />
-                  <Skeleton className="h-5 w-16 rounded-full" />
-                  <Skeleton className="h-7 w-24" />
-                  <Skeleton className="h-12 w-36" />
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        </>
-      ) : jobs.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center">
-            <p className="text-sm font-medium text-foreground">
-              No service jobs in this view
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Jobs booked by WhatsApp AI or manually will appear here.
-            </p>
-          </CardContent>
-        </Card>
+        <div
+          className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+          aria-busy="true"
+          aria-label="Loading site visits"
+        >
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5"
+            >
+              <Skeleton className="aspect-[4/3] w-28 shrink-0 rounded-lg" />
+              <div className="flex-1 space-y-2">
+                <Skeleton className="h-4 w-56" />
+                <Skeleton className="h-3.5 w-40" />
+                <Skeleton className="h-3.5 w-72" />
+              </div>
+              <Skeleton className="h-7 w-28 rounded-full" />
+            </div>
+          ))}
+        </div>
+      ) : filteredJobs.length === 0 ? (
+        <div className="rounded-xl border border-border bg-card px-6 py-14 text-center">
+          <p className="font-display text-2xl font-normal text-foreground">
+            No site visits in this view
+          </p>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            Visits booked by WhatsApp AI or scheduled manually will appear here.
+          </p>
+        </div>
       ) : (
-        <>
-          {/* Mobile thumb-friendly cards */}
-          <div className="space-y-3 md:hidden">
-            {jobs.map((job) => {
-              const formatted = formatJobWindow(
-                job.window_start,
-                job.window_end,
-                timeZone,
-              );
-              const isBusy = Boolean(pendingJobIds[job.id]);
-              const feeLabel = formatInrFee(
-                job.catalog_id ? catalogFeeById.get(job.catalog_id) : undefined,
-              );
-              const callHref = buildCallHref(job.contact?.phone);
-              const waHref = buildWhatsAppHref(job.contact?.phone);
-              const currentStatusLabel =
-                STATUS_OPTIONS.find((opt) => opt.value === job.status)?.label ??
-                job.status;
+        <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+          {filteredJobs.map((job) => {
+            const formatted = formatJobWindow(
+              job.window_start,
+              job.window_end,
+              timeZone,
+            );
+            const isBusy = Boolean(pendingJobIds[job.id]);
+            const priceLabel = formatInrPrice(
+              job.catalog?.budget_inr,
+              job.catalog?.listing_type,
+            );
+            const areaLabel = formatAreaSqft(job.catalog?.area_sqft);
+            const callHref = buildCallHref(job.contact?.phone);
+            const waHref = buildWhatsAppHref(job.contact?.phone);
 
-              return (
-                <Card key={job.id} className="overflow-hidden">
-                  <CardContent className="space-y-3 p-4">
-                    {/* Top row: status badge, IST slot window, optional ₹ fee */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Badge
-                        variant="outline"
-                        className={cn(
-                          'text-[11px] font-semibold',
-                          statusBadgeClass(job.status),
-                        )}
-                      >
-                        {currentStatusLabel}
-                      </Badge>
-                      <span className="text-xs font-medium tabular-nums text-foreground">
-                        {formatted.dateLabel} · {formatted.timeRangeLabel}
-                      </span>
-                      {feeLabel ? (
-                        <span className="rounded-md bg-primary-soft px-2 py-0.5 text-xs font-semibold tabular-nums text-primary">
-                          {feeLabel}
+            return (
+              <article
+                key={job.id}
+                className="group/card grid grid-cols-1 gap-4 p-4 transition-colors hover:bg-muted/25 sm:p-5 lg:grid-cols-[minmax(280px,1.35fr)_minmax(210px,1fr)_minmax(230px,1fr)_auto] lg:items-center lg:gap-6"
+              >
+                {/* Column 1: 4:3 Property Thumbnail & Listing Hierarchy */}
+                <div className="flex min-w-0 items-start gap-3.5">
+                  <PropertyThumbnail
+                    src={job.catalog?.thumbnail_url}
+                    alt={job.catalog?.name || 'Property thumbnail'}
+                    aspect="4/3"
+                    className="w-24 shrink-0 rounded-lg border border-border/80 sm:w-28"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {job.catalog?.listing_type ? (
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider',
+                            job.catalog.listing_type === 'buy'
+                              ? 'bg-primary-soft text-primary'
+                              : 'bg-terracotta-soft text-terracotta',
+                          )}
+                        >
+                          {job.catalog.listing_type}
+                        </span>
+                      ) : null}
+                      {priceLabel ? (
+                        <span className="text-sm font-semibold tabular-nums text-foreground">
+                          {priceLabel}
                         </span>
                       ) : null}
                     </div>
 
-                    {/* Customer & Service summary */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-foreground">
-                          {job.contact?.name || 'Walk-in / Unlinked'}
-                        </p>
-                        {job.contact?.phone ? (
-                          <p className="text-xs tabular-nums text-muted-foreground">
-                            {job.contact.phone}
-                          </p>
+                    <h3 className="truncate text-sm font-medium text-foreground">
+                      {job.catalog?.name || 'General Property Visit'}
+                    </h3>
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                      {job.catalog?.locality ? (
+                        <span>{job.catalog.locality}</span>
+                      ) : null}
+                      {job.catalog?.bhk ? (
+                        <span className="font-medium text-foreground/80">
+                          {job.catalog.bhk}
+                        </span>
+                      ) : null}
+                      {areaLabel ? (
+                        <span className="tabular-nums">{areaLabel}</span>
+                      ) : null}
+                    </div>
+
+                    <div className="flex items-start gap-1 text-[11px] text-muted-foreground">
+                      <MapPin className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span className="line-clamp-1">
+                        {job.address_text || '—'}
+                        {job.pincode ? (
+                          <span className="tabular-nums"> · {job.pincode}</span>
                         ) : null}
-                      </div>
-                      <Badge variant="secondary" className="shrink-0 text-[10px]">
-                        {job.source === 'whatsapp_ai' ? 'WhatsApp AI' : 'Manual'}
-                      </Badge>
+                      </span>
                     </div>
+                  </div>
+                </div>
 
-                    {/* Equipment & Service details */}
-                    <div className="space-y-1.5 rounded-lg border border-border/70 bg-muted/30 p-2.5 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="font-medium text-foreground">
-                          {job.catalog?.name || 'General service'}
-                        </span>
-                        <Badge variant="outline" className="text-[10px]">
-                          {job.job_mode === 'site_survey'
-                            ? 'Site Survey'
-                            : 'Dispatch'}
-                        </Badge>
-                      </div>
-                      {job.equipment_summary ? (
-                        <div className="flex items-start gap-1.5 text-muted-foreground">
-                          <Wrench className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                          <span>{job.equipment_summary}</span>
-                        </div>
-                      ) : null}
-                      <div className="flex items-start gap-1.5 text-foreground">
-                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        <div>
-                          <span>{job.address_text || '—'}</span>
-                          {job.pincode ? (
-                            <span className="ml-1.5 font-medium tabular-nums text-muted-foreground">
-                              · PIN {job.pincode}
-                            </span>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
+                {/* Column 2: Buyer & Requirement Summary */}
+                <div className="min-w-0 space-y-1.5 border-t border-border/60 pt-3 lg:border-t-0 lg:pt-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {job.contact?.name || 'Walk-in Buyer'}
+                    </span>
+                    <Badge variant="outline" className="text-[10px] font-normal">
+                      {job.source === 'whatsapp_ai' ? 'WhatsApp AI' : 'Manual'}
+                    </Badge>
+                  </div>
 
-                    {/* Technician assignment */}
-                    <div className="space-y-1">
-                      <Label
-                        htmlFor={`mobile-tech-${job.id}`}
-                        className="text-[11px] text-muted-foreground"
-                      >
-                        Assigned technician
-                      </Label>
-                      <Input
-                        id={`mobile-tech-${job.id}`}
-                        value={techDrafts[job.id] ?? ''}
-                        disabled={!canEditJobs || isBusy}
-                        placeholder="Assign tech"
-                        onChange={(e) =>
-                          setTechDrafts((prev) => ({
-                            ...prev,
-                            [job.id]: e.target.value,
-                          }))
-                        }
-                        onBlur={() => void handleTechSave(job)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.currentTarget.blur();
-                          }
-                        }}
-                        className="h-9 text-xs"
-                      />
-                    </div>
+                  {job.contact?.phone ? (
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      {job.contact.phone}
+                    </p>
+                  ) : null}
 
-                    {/* Optimistic status quick-pills */}
-                    <JobStatusPills
+                  <p className="line-clamp-2 text-xs text-muted-foreground">
+                    {job.equipment_summary || 'No buyer preference note'}
+                  </p>
+
+                  <div>
+                    <LeadTemperatureDropdown
                       job={job}
                       disabled={!canEditJobs || isBusy}
-                      onSelect={(target, nextStatus) =>
-                        void handleStatusUpdate(target, nextStatus)
+                      onSelect={(target, nextTemp) =>
+                        void handleLeadTempUpdate(target, nextTemp)
                       }
                     />
+                  </div>
+                </div>
 
-                    {/* One-tap Call & WhatsApp field actions */}
-                    {(callHref || waHref) && (
-                      <div className="grid grid-cols-2 gap-2 pt-0.5">
-                        {callHref ? (
-                          <a
-                            href={callHref}
-                            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                          >
-                            <Phone className="h-3.5 w-3.5 text-primary" />
-                            Call
-                          </a>
-                        ) : (
-                          <span />
-                        )}
-                        {waHref ? (
-                          <a
-                            href={waHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25"
-                          >
-                            <MessageCircle className="h-3.5 w-3.5" />
-                            WhatsApp
-                          </a>
-                        ) : null}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
+                {/* Column 3: Visit Window & Assigned Broker */}
+                <div className="min-w-0 space-y-2 border-t border-border/60 pt-3 lg:border-t-0 lg:pt-0">
+                  <div className="tabular-nums">
+                    <p className="text-xs font-medium text-foreground">
+                      {formatted.dateLabel}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {formatted.timeRangeLabel}
+                    </p>
+                  </div>
 
-          {/* Desktop Schedule Table */}
-          <Card className="hidden md:block">
-            <CardContent className="p-0">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Arrival Window</TableHead>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Service &amp; Fee</TableHead>
-                    <TableHead>Equipment</TableHead>
-                    <TableHead>Address</TableHead>
-                    <TableHead>Source</TableHead>
-                    <TableHead>Technician</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {jobs.map((job) => {
-                    const formatted = formatJobWindow(
-                      job.window_start,
-                      job.window_end,
-                      timeZone,
-                    );
-                    const isBusy = Boolean(pendingJobIds[job.id]);
-                    const feeLabel = formatInrFee(
-                      job.catalog_id
-                        ? catalogFeeById.get(job.catalog_id)
-                        : undefined,
-                    );
-                    const callHref = buildCallHref(job.contact?.phone);
-                    const waHref = buildWhatsAppHref(job.contact?.phone);
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor={`broker-${job.id}`}
+                      className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground"
+                    >
+                      Assigned Broker
+                    </Label>
+                    <Input
+                      id={`broker-${job.id}`}
+                      value={brokerDrafts[job.id] ?? ''}
+                      disabled={!canEditJobs || isBusy}
+                      placeholder="Assign broker"
+                      onChange={(e) =>
+                        setBrokerDrafts((prev) => ({
+                          ...prev,
+                          [job.id]: e.target.value,
+                        }))
+                      }
+                      onBlur={() => void handleBrokerSave(job)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className="h-8 bg-background text-xs"
+                    />
+                  </div>
+                </div>
 
-                    return (
-                      <TableRow key={job.id}>
-                        <TableCell className="whitespace-nowrap tabular-nums">
-                          <div className="text-xs font-medium text-foreground">
-                            {formatted.dateLabel}
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            {formatted.timeRangeLabel}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-xs font-medium text-foreground">
-                            {job.contact?.name || 'Walk-in / Unlinked'}
-                          </div>
-                          {job.contact?.phone ? (
-                            <div className="text-xs tabular-nums text-muted-foreground">
-                              {job.contact.phone}
-                            </div>
-                          ) : null}
-                          {(callHref || waHref) && (
-                            <div className="mt-1.5 flex items-center gap-1.5">
-                              {callHref && (
-                                <a
-                                  href={callHref}
-                                  className="inline-flex h-6 items-center gap-1 rounded border border-border bg-background px-1.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
-                                  title={`Call ${job.contact?.phone}`}
-                                >
-                                  <Phone className="h-3 w-3 text-primary" />
-                                  Call
-                                </a>
-                              )}
-                              {waHref && (
-                                <a
-                                  href={waHref}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex h-6 items-center gap-1 rounded border border-emerald-500/30 bg-emerald-50 px-1.5 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300"
-                                  title={`WhatsApp ${job.contact?.phone}`}
-                                >
-                                  <MessageCircle className="h-3 w-3" />
-                                  WA
-                                </a>
-                              )}
-                            </div>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col items-start gap-1">
-                            <span className="text-xs font-medium text-foreground">
-                              {job.catalog?.name || 'General service'}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge variant="outline" className="text-[10px]">
-                                {job.job_mode === 'site_survey'
-                                  ? 'Site Survey'
-                                  : 'Dispatch'}
-                              </Badge>
-                              {feeLabel ? (
-                                <span className="rounded bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
-                                  {feeLabel}
-                                </span>
-                              ) : null}
-                            </div>
-                          </div>
-                        </TableCell>
-                        <TableCell className="max-w-[180px]">
-                          <span className="line-clamp-2 text-xs text-muted-foreground">
-                            {job.equipment_summary || '—'}
-                          </span>
-                        </TableCell>
-                        <TableCell className="max-w-[220px]">
-                          <div className="line-clamp-2 text-xs text-foreground">
-                            {job.address_text || '—'}
-                          </div>
-                          {job.pincode ? (
-                            <div className="text-[11px] tabular-nums text-muted-foreground">
-                              PIN {job.pincode}
-                            </div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="secondary" className="text-[10px]">
-                            {job.source === 'whatsapp_ai'
-                              ? 'WhatsApp AI'
-                              : 'Manual'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="min-w-[140px]">
-                          <Input
-                            value={techDrafts[job.id] ?? ''}
-                            disabled={!canEditJobs || isBusy}
-                            placeholder="Assign tech"
-                            onChange={(e) =>
-                              setTechDrafts((prev) => ({
-                                ...prev,
-                                [job.id]: e.target.value,
-                              }))
-                            }
-                            onBlur={() => void handleTechSave(job)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.currentTarget.blur();
-                              }
-                            }}
-                            className="h-7 text-xs"
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <JobStatusPills
-                            compact
-                            job={job}
-                            disabled={!canEditJobs || isBusy}
-                            onSelect={(target, nextStatus) =>
-                              void handleStatusUpdate(target, nextStatus)
-                            }
-                          />
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
-        </>
+                {/* Column 4: Status Pill Dropdown & Call/WhatsApp Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/60 pt-3 lg:flex-col lg:items-end lg:justify-center lg:border-t-0 lg:pt-0">
+                  <VisitStatusDropdown
+                    job={job}
+                    disabled={!canEditJobs || isBusy}
+                    onSelect={(target, nextStatus) =>
+                      void handleVisitStatusUpdate(target, nextStatus)
+                    }
+                  />
+
+                  {(callHref || waHref) && (
+                    <div className="flex items-center gap-1.5">
+                      {callHref ? (
+                        <a
+                          href={callHref}
+                          aria-label={`Call ${job.contact?.name || job.contact?.phone || 'buyer'}`}
+                          title={`Call ${job.contact?.phone}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-foreground transition-colors hover:bg-muted"
+                        >
+                          <Phone className="h-3.5 w-3.5 text-primary" />
+                        </a>
+                      ) : null}
+                      {waHref ? (
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`WhatsApp ${job.contact?.name || job.contact?.phone || 'buyer'}`}
+                          title={`WhatsApp ${job.contact?.phone}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-primary/25 bg-primary-soft text-primary transition-colors hover:bg-primary-soft-2"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                        </a>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
       )}
 
-      {/* Add Manual Job Dialog */}
+      {/* Schedule Site Visit Dialog */}
       <Dialog open={modalOpen} onOpenChange={setModalOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Schedule Manual Service Job</DialogTitle>
+            <DialogTitle className="font-display text-2xl font-normal">
+              Schedule Site Visit
+            </DialogTitle>
             <DialogDescription>
               Slot capacity and serviceable pincodes are checked atomically in{' '}
               {timeZone}.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateJob} className="space-y-3">
+          <form onSubmit={handleCreateVisit} className="space-y-3">
             {formError ? (
               <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 {formError}
@@ -1103,14 +1126,14 @@ export default function JobsPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="job-contact">Customer (optional)</Label>
+                <Label htmlFor="visit-contact">Buyer (optional)</Label>
                 <select
-                  id="job-contact"
+                  id="visit-contact"
                   value={contactId}
                   onChange={(e) => setContactId(e.target.value)}
                   className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary"
                 >
-                  <option value="">Unlinked / Walk-in</option>
+                  <option value="">Walk-in Buyer</option>
                   {contacts.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name ? `${c.name} (${c.phone})` : c.phone}
@@ -1120,19 +1143,21 @@ export default function JobsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="job-catalog">Service (optional)</Label>
+                <Label htmlFor="visit-property">Property (optional)</Label>
                 <select
-                  id="job-catalog"
+                  id="visit-property"
                   value={catalogId}
                   onChange={(e) => {
                     const nextId = e.target.value;
                     setCatalogId(nextId);
                     const found = catalogItems.find((i) => i.id === nextId);
-                    if (found) setJobMode(found.job_mode);
+                    if (found?.locality && !addressText) {
+                      setAddressText(found.locality);
+                    }
                   }}
                   className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary"
                 >
-                  <option value="">General service</option>
+                  <option value="">General Property Tour</option>
                   {catalogItems.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}
@@ -1142,24 +1167,11 @@ export default function JobsPage() {
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="job-mode">Mode</Label>
-                <select
-                  id="job-mode"
-                  value={jobMode}
-                  onChange={(e) => setJobMode(e.target.value as JobMode)}
-                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary"
-                >
-                  <option value="dispatch">Dispatch</option>
-                  <option value="site_survey">Site Survey</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="job-date">Visit Date</Label>
+                <Label htmlFor="visit-date">Visit Date</Label>
                 <Input
-                  id="job-date"
+                  id="visit-date"
                   type="date"
                   required
                   value={visitDate}
@@ -1168,9 +1180,9 @@ export default function JobsPage() {
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="job-window">Arrival Window</Label>
+                <Label htmlFor="visit-window">Arrival Window</Label>
                 <select
-                  id="job-window"
+                  id="visit-window"
                   value={windowSlot}
                   onChange={(e) => setWindowSlot(e.target.value)}
                   className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary"
@@ -1186,21 +1198,21 @@ export default function JobsPage() {
 
             <div className="grid gap-3 sm:grid-cols-[1fr_130px]">
               <div className="space-y-1.5">
-                <Label htmlFor="job-address">Address</Label>
+                <Label htmlFor="visit-address">Site Address / Meeting Point</Label>
                 <Input
-                  id="job-address"
+                  id="visit-address"
                   required
-                  placeholder="Flat 402, Green Park Apartments..."
+                  placeholder="Kalinga Enclave, Civil Township..."
                   value={addressText}
                   onChange={(e) => setAddressText(e.target.value)}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="job-pincode">Pincode</Label>
+                <Label htmlFor="visit-pincode">Pincode</Label>
                 <Input
-                  id="job-pincode"
+                  id="visit-pincode"
                   required
-                  placeholder="560001"
+                  placeholder="769004"
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value)}
                 />
@@ -1209,31 +1221,68 @@ export default function JobsPage() {
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="job-equipment">Equipment Summary</Label>
+                <Label htmlFor="visit-requirement">Buyer Requirement</Label>
                 <Input
-                  id="job-equipment"
-                  placeholder="LG 1.5T Split AC / Kent RO"
-                  value={equipmentSummary}
-                  onChange={(e) => setEquipmentSummary(e.target.value)}
+                  id="visit-requirement"
+                  placeholder="3BHK Buy · ₹70L · Ready-to-move"
+                  value={requirementSummary}
+                  onChange={(e) => setRequirementSummary(e.target.value)}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="job-tech">Technician Name</Label>
+                <Label htmlFor="visit-broker">Assigned Broker</Label>
                 <Input
-                  id="job-tech"
+                  id="visit-broker"
                   placeholder="Optional"
-                  value={assignedTechName}
-                  onChange={(e) => setAssignedTechName(e.target.value)}
+                  value={assignedBroker}
+                  onChange={(e) => setAssignedBroker(e.target.value)}
                 />
               </div>
             </div>
 
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="visit-temp">Lead Temperature</Label>
+                <select
+                  id="visit-temp"
+                  value={leadTemperature}
+                  onChange={(e) =>
+                    setLeadTemperature(e.target.value as LeadTemperature)
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary"
+                >
+                  {LEAD_TEMPERATURES.map((temp) => (
+                    <option key={temp} value={temp}>
+                      {LEAD_TEMPERATURE_META[temp].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="visit-stage">Initial Stage</Label>
+                <select
+                  id="visit-stage"
+                  value={initialVisitStatus}
+                  onChange={(e) =>
+                    setInitialVisitStatus(e.target.value as VisitStatus)
+                  }
+                  className="h-9 w-full rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary"
+                >
+                  {VISIT_STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {VISIT_STATUS_META[st].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
             <div className="space-y-1.5">
-              <Label htmlFor="job-notes">Notes</Label>
+              <Label htmlFor="visit-notes">Notes</Label>
               <Textarea
-                id="job-notes"
+                id="visit-notes"
                 rows={2}
-                placeholder="Customer instructions or issue summary..."
+                placeholder="Loan pre-approval, family visit notes, gate instructions..."
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
@@ -1255,7 +1304,7 @@ export default function JobsPage() {
                     Scheduling...
                   </>
                 ) : (
-                  'Schedule Job'
+                  'Schedule Visit'
                 )}
               </Button>
             </DialogFooter>

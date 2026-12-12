@@ -1,7 +1,7 @@
-# Whistle-Desk — Obsidian & Zinc Design System
+# Whistle-Desk — Atelier Architectural Editorial Design System
 
 ## 1. Design Philosophy
-Whistle-Desk is an operational WhatsApp inbox, AI booking coordinator, and field-service dispatch console for local service teams. The **Obsidian & Zinc** modern SaaS system keeps all structural chrome crisp, monochrome, and distraction-free so customer threads, booking slots, and semantic statuses stand out immediately.
+Whistle-Desk is an Indian Real Estate WhatsApp AI CRM, photo-led Property Inventory desk, and Site Visits console. The light-first **Atelier** Architectural Editorial system pairs warm alabaster paper surfaces, hairline architectural rules, and restrained serif display headings with deep forest emerald and terracotta accents—giving property photography, Indian currency figures, and high-intent buyer leads clear editorial hierarchy without neon glows or heavy gradients.
 
 ---
 
@@ -10,55 +10,40 @@ Whistle-Desk is an operational WhatsApp inbox, AI booking coordinator, and field
 ### Light Mode (Default — `html[data-mode="light"]`)
 | Token | Hex | Role |
 |---|---|---|
-| `--background` | `#FAFAFA` | Subtle off-white app canvas behind cards and tables |
-| `--card` / `--popover` | `#FFFFFF` | Elevated cards with hairline `#E4E4E7` border and `shadow-[0_1px_2px_rgba(0,0,0,0.04)]` |
-| `--sidebar` | `#F4F4F5` | Crisp zinc left navigation rail separated by `--sidebar-border` (`#E4E4E7`) |
-| `--card-2` / `--muted` | `#F4F4F5` | Recessed input wells and subtle hover surfaces |
-| `--border` / `--input` | `#E4E4E7` | Hairline 1px structural dividers |
-| `--foreground` | `#09090B` | Primary obsidian ink for headings and operational values |
-| `--muted-foreground` | `#71717A` | Secondary labels, timestamps, and metadata |
+| `--background` | `#F7F5F0` | Warm alabaster app canvas behind ledger strips, property cards, and tables |
+| `--card` / `--popover` | `#FFFFFF` | Crisp elevated surfaces with `1px` hairline `#E4DFD5` border |
+| `--sidebar` | `#F2EFE9` | Calm warm-stone left navigation rail separated by `--sidebar-border` (`#E4DFD5`) |
+| `--card-2` / `--muted` | `#EFECE6` | Recessed wells, photo placeholders, and subtle hover surfaces |
+| `--border` / `--input` | `#E4DFD5` | Hairline `1px` architectural dividers |
+| `--foreground` | `#161513` | Warm charcoal primary ink for headings and operational values |
+| `--muted-foreground` | `#6B665E` | Muted stone ink for micro-labels, metadata, and timestamps |
 
-### Primary Actions & Active Navigation (`html[data-theme="obsidian"]`)
+### Brand Accent & Warm Highlight (`html[data-theme="atelier"]` — Default)
 | Token | Hex | Role |
 |---|---|---|
-| `--primary` | `#18181B` | Primary obsidian buttons and high-emphasis actions |
-| `--primary-hover` | `#27272A` | Primary button hover fill |
-| `--primary-foreground` | `#FFFFFF` | High-contrast white ink on obsidian controls |
-| `--primary-soft` / `--primary-soft-2` | `#F4F4F5` / `#E4E4E7` | Neutral pill containers and selected borders |
-| Active Sidebar Item | `#FFFFFF` + hairline shadow | Elevated crisp card pill (`text-[#09090B]`) on the `#F4F4F5` rail |
+| `--primary` | `#14453D` | Deep forest emerald for primary actions, confirmed states, and `BUY` badges |
+| `--primary-hover` | `#0F352F` | Deepened forest emerald on hover |
+| `--primary-foreground` | `#FFFFFF` | High-contrast white ink on primary controls |
+| `--primary-soft` / `--primary-soft-2` | `#EAF1EE` / `#D4E4DD` | Tinted emerald badges and active selection wells |
+| `--terracotta` | `#B4652D` | Warm terracotta highlight for **Hot** leads, shortlisted visits, and `RENT` tags |
+| `--terracotta-soft` | `#F9EFE7` | Subtle warm tint behind terracotta status pills |
 
-### Dark Mode Companion (`html[data-mode="dark"]`)
-| Token | Hex | Role |
-|---|---|---|
-| `--background` / `--sidebar` | `#09090B` | Deep obsidian canvas |
-| `--card` / `--popover` | `#111113` | Elevated dark surfaces with hairline `#27272A` borders |
-| `--muted` / `--secondary` | `#18181B` | Dark recessed wells & hover surfaces |
-| `--border` / `--input` | `#27272A` | Subtle dark structural dividers |
-| `--primary` (dark obsidian) | `#FAFAFA` | Crisp light action buttons (`#09090B` text, `#E4E4E7` hover) |
-
-### Semantic Status Discipline
-All chrome stays strictly neutral; color is reserved for high-signal semantic status badges and dots paired with text labels or icons (WCAG 1.4.1):
-- **Active / Completed (Emerald):** `#10B981` (`--status-active` / `--status-good`), paired with `#047857` / `dark:text-emerald-400` badges
-- **Scheduled / Pending (Amber):** `#F59E0B` (`--status-pending` / `--status-warning`), paired with `#B45309` / `dark:text-amber-400` badges
-- **AI Paused / Escalated (Rose):** `#F43F5E` (`--status-escalated` / `--status-critical`), paired with `#BE123C` / `dark:text-rose-400` badges
+### Optional Dark Mode & Obsidian Theme (`html[data-mode="dark"]` / `data-theme="obsidian"`)
+- `"obsidian"` remains available as an optional monochrome/dark companion theme (`html[data-theme="obsidian"]` paired with `html[data-mode="dark"]`, `#09090B` canvas / `#111113` cards / `#27272A` borders).
+- `"atelier"` dark mode pairs `#09090B` surfaces with `#4EA898` emerald and `#D98A54` terracotta.
 
 ---
 
-## 3. Typography, Radii & Elevation
-- **Font family:** `Inter` (`--font-sans`), antialiased, `tracking-tight` on headings, titles, and KPI figures.
-- **Numeric alignment:** Apply `tabular-nums` to KPI numbers, quoted `₹` amounts, unread counts, arrival windows, pincodes, and message timestamps.
-- **Radii & Elevation:** Crisp `rounded-lg` buttons/nav pills, `rounded-xl` cards with hairline `1px` `--border` and light-mode `shadow-[0_1px_2px_rgba(0,0,0,0.04)]` (`dark:shadow-none`).
+## 3. Typography, Numerics & Editorial Patterns
+- **Display Serif (`--font-display`):** `Instrument_Serif` (weight `400`, loaded via `next/font/google`) for page titles, ledger KPI figures, and hero ₹ pricing.
+- **UI Sans (`--font-sans`):** `Inter`, antialiased, clean tracking for tables, forms, drawers, and WhatsApp transcripts.
+- **Numeric alignment:** Apply `tabular-nums` to all `₹` prices (`₹68.5 L`, `₹1.45 Cr`, `₹18,000/mo`), `sq.ft.` carpet areas, pincodes, and visit arrival windows.
+- **Editorial Ledger Strip:** Single full-width hairline-bordered `4`-column horizontal strip (`divide-x border-border`) with uppercase micro-labels (`tracking-[0.12em]`) and serif figures—zero corner icon boxes.
+- **Photo-Led Cards & Rows:** `16:10` architectural cover photos on `/properties` and `4:3` rounded thumbnails on `/jobs` with graceful `Building2` architectural fallback.
 
 ---
 
-## 4. Brand Mark & Shell Layout
-- **Brand Mark (`WhistleMark`):** Sharp `#18181B` rounded badge housing a crisp white geometric whistle SVG with a `#10B981` emerald live-accent dot ([whistle-mark.tsx](file:///home/abhi/Whistle-Desk/src/components/brand/whistle-mark.tsx) and [icon.tsx](file:///home/abhi/Whistle-Desk/src/app/icon.tsx)).
-- **Desktop Shell (`lg+`):** Fixed `240px` (`w-60`) `#F4F4F5` sidebar (or `#09090B` in dark mode), `56px` (`h-14`) header bar, and scrollable `#FAFAFA` canvas.
-- **Mobile Shell (`< lg`):** Sticky top bar with `40×40` (`h-10 w-10`) menu button, `100dvh` height handling, and slide-over navigation drawer.
-
----
-
-## 5. Compatibility & Guardrails
+## 4. Compatibility & Guardrails
 - Keep `color-scheme` synchronized (`light` / `dark`) and `accent-color: var(--primary)` on `html`.
-- Default theme preference is stored under `wacrm.theme.v2` (`obsidian`) so existing browsers upgrade cleanly; mode stays under `wacrm.mode` (`light`).
-- **UI-only branding rule:** Never rename internal DB tables, env vars, webhook headers (`X-Wacrm-Signature`), or the `wacrm_live_` API key prefix.
+- Default theme preference is stored under `wacrm.theme.v3` (`atelier`) so existing browsers upgrade cleanly from `v2`; mode stays under `wacrm.mode` (`light`).
+- **UI-only branding rule:** Never rename internal DB tables (`catalog`, `service_jobs`), API paths (`/api/jobs`, `/api/catalog`), webhook headers (`X-Wacrm-Signature`), or the `wacrm_live_` API key prefix.

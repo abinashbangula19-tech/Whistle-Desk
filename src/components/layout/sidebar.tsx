@@ -9,6 +9,7 @@ import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import {
   Bell,
+  Building2,
   CalendarClock,
   Crown,
   GitBranch,
@@ -94,6 +95,7 @@ const navItems: NavItem[] = [
   { href: "/notifications", labelKey: "notifications", icon: Bell },
   { href: "/contacts", labelKey: "contacts", icon: Users },
   { href: "/pipelines", labelKey: "pipelines", icon: GitBranch },
+  { href: "/properties", labelKey: "properties", icon: Building2 },
   { href: "/jobs", labelKey: "jobs", icon: CalendarClock },
   { href: "/broadcasts", labelKey: "broadcasts", icon: Radio },
 ];
@@ -183,12 +185,12 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
       >
         {/* Logo row. On mobile we put a close button here; on desktop the
             close button is hidden since the sidebar is always-visible. */}
-        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
+        <div className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-4">
           <Link href="/dashboard" className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#18181B] text-white shadow-[0_1px_2px_rgba(0,0,0,0.12)] ring-1 ring-white/10">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <WhistleMark className="h-4 w-4" />
             </div>
-            <span className="text-sm font-semibold tracking-tight text-foreground">
+            <span className="font-display text-lg tracking-normal text-foreground">
               {t("title")}
             </span>
           </Link>
@@ -228,8 +230,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                       // Taller on mobile so fingers can hit the row reliably (≥44px).
                       "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors lg:py-2",
                       isActive
-                        ? "bg-card font-semibold text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-border/80 dark:bg-zinc-800/80 dark:text-zinc-50 dark:ring-zinc-700/60"
-                        : "text-muted-foreground hover:bg-zinc-200/60 hover:text-foreground dark:hover:bg-zinc-800/50",
+                        ? "bg-card font-medium text-foreground ring-1 ring-border"
+                        : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
                     )}
                   >
                     <item.icon className="h-4 w-4" />
@@ -277,8 +279,8 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
                     className={cn(
                       "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors lg:py-2",
                       isActive
-                        ? "bg-card font-semibold text-foreground shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-border/80 dark:bg-zinc-800/80 dark:text-zinc-50 dark:ring-zinc-700/60"
-                        : "text-muted-foreground hover:bg-zinc-200/60 hover:text-foreground dark:hover:bg-zinc-800/50",
+                        ? "bg-card font-medium text-foreground ring-1 ring-border"
+                        : "text-muted-foreground hover:bg-muted/80 hover:text-foreground",
                     )}
                   >
                     <item.icon className="h-4 w-4" />

@@ -24,7 +24,8 @@
     "notifications": "Notifications",
     "contacts": "Contacts",
     "pipelines": "Pipelines",
-    "jobs": "Jobs",
+    "properties": "Properties",
+    "jobs": "Site Visits",
     "broadcasts": "Broadcasts",
     "automations": "Automations",
     "flows": "Flows",
@@ -50,7 +51,8 @@
     "notifications": "Notifications",
     "contacts": "Contacts",
     "pipelines": "Pipelines",
-    "jobs": "Jobs",
+    "properties": "Properties",
+    "jobs": "Site Visits",
     "broadcasts": "Broadcasts",
     "automations": "Automations",
     "settings": "Settings",
@@ -2052,6 +2054,10 @@
         "dark": "dark"
       },
       "themes": {
+        "atelier": {
+          "name": "Atelier Alabaster",
+          "tagline": "Warm alabaster editorial canvas with deep forest emerald and terracotta."
+        },
         "obsidian": {
           "name": "Obsidian & Zinc",
           "tagline": "The default — crisp neutral chrome with semantic status cues."

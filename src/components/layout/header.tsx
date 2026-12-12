@@ -25,6 +25,7 @@ const pageTitles: Record<string, string> = {
   "/notifications": "notifications",
   "/contacts": "contacts",
   "/pipelines": "pipelines",
+  "/properties": "properties",
   "/jobs": "jobs",
   "/broadcasts": "broadcasts",
   "/automations": "automations",
@@ -59,8 +60,8 @@ export function Header({ onOpenSidebar }: HeaderProps) {
     "U";
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur-sm lg:px-6">
-      <div className="flex min-w-0 items-center gap-2.5">
+    <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border bg-card/85 px-5 backdrop-blur-sm lg:px-8">
+      <div className="flex min-w-0 items-center gap-3">
         {/* Hamburger — mobile only. 44×44 hit target per Apple HIG. */}
         <button
           type="button"
@@ -70,10 +71,10 @@ export function Header({ onOpenSidebar }: HeaderProps) {
         >
           <Menu className="h-5 w-5" />
         </button>
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#18181B] text-white shadow-[0_1px_2px_rgba(0,0,0,0.12)] ring-1 ring-white/10 lg:hidden">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground lg:hidden">
           <WhistleMark className="h-3.5 w-3.5" />
         </div>
-        <h1 className="truncate text-base font-semibold tracking-tight text-foreground sm:text-lg">
+        <h1 className="truncate font-display text-2xl font-normal tracking-normal text-foreground">
           {t(titleKey as string)}
         </h1>
       </div>

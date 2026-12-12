@@ -24,7 +24,8 @@
     "notifications": "알림",
     "contacts": "연락처",
     "pipelines": "파이프라인",
-    "jobs": "작업",
+    "properties": "매물",
+    "jobs": "현장 방문",
     "broadcasts": "브로드캐스트",
     "automations": "자동화",
     "flows": "플로우",
@@ -50,7 +51,8 @@
     "notifications": "알림",
     "contacts": "연락처",
     "pipelines": "파이프라인",
-    "jobs": "작업",
+    "properties": "매물",
+    "jobs": "현장 방문",
     "broadcasts": "브로드캐스트",
     "automations": "자동화",
     "settings": "설정",
@@ -2052,6 +2054,10 @@
         "dark": "다크"
       },
       "themes": {
+        "atelier": {
+          "name": "아틀리에 알라바스터",
+          "tagline": "따뜻한 알라바스터 캔버스에 깊은 에메랄드와 테라코타 포인트."
+        },
         "obsidian": {
           "name": "옵시디언 & 징크",
           "tagline": "기본 테마 — 깔끔한 모노크롬 크롬과 명확한 상태 배지."
