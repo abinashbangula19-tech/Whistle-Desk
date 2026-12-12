@@ -301,9 +301,9 @@ export function BrokerCopilotDrawer({
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
-        className="flex w-full flex-col gap-0 bg-background p-0 sm:max-w-2xl"
+        className="flex flex-col gap-0 bg-background p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl"
       >
-        <SheetHeader className="flex-row items-start justify-between gap-3 border-b border-border bg-card px-6 py-4 pr-12">
+        <SheetHeader className="flex-row items-start justify-between gap-3 border-b border-border bg-card px-4 py-3.5 pr-12 sm:px-6 sm:py-4 sm:pr-12">
           <div>
             <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
               Atelier Intelligence · OpenUI

@@ -1105,8 +1105,8 @@ export function MessageThread({
     <div className={cn("flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden", DOODLE_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-border bg-card px-2 py-2 sm:gap-2 sm:px-4 sm:py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
           {/* Back-to-list button — mobile only (<md). Hidden on md+ where the
               conversation list is always visible next to the thread. */}
           {onBack && (
@@ -1114,17 +1114,17 @@ export function MessageThread({
               type="button"
               onClick={onBack}
               aria-label={t("backToConversations")}
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"
+              className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground sm:h-9 sm:w-9 md:hidden"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
           )}
-          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
+          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-foreground sm:h-9 sm:w-9 sm:text-sm">
             {displayName.charAt(0).toUpperCase()}
           </div>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-foreground">{displayName}</h2>
-            <p className="truncate text-xs tabular-nums text-muted-foreground">
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[13px] font-semibold leading-tight text-foreground sm:text-sm">{displayName}</h2>
+            <p className="truncate text-[11px] leading-tight tabular-nums text-muted-foreground sm:text-xs">
               {contactHandle(contact)}
             </p>
           </div>
@@ -1142,7 +1142,7 @@ export function MessageThread({
           </Badge>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2">
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just
@@ -1183,7 +1183,7 @@ export function MessageThread({
               aria-label={t("refreshConversation")}
               title={t("refresh")}
               className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60",
+                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60",
               )}
             >
               <RefreshCw
@@ -1195,7 +1195,7 @@ export function MessageThread({
           {/* Status dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger className={cn(
-                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                  "inline-flex h-7 shrink-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-[11px] hover:bg-muted sm:gap-1 sm:px-2 sm:text-xs",
                   currentStatus?.color ?? "text-muted-foreground"
                 )}>
                 {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
@@ -1220,8 +1220,9 @@ export function MessageThread({
           {/* Assign dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger
+              aria-label={assignLabel}
               className={cn(
-                "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                "inline-flex h-7 shrink-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-[11px] hover:bg-muted sm:gap-1 sm:px-2 sm:text-xs",
                 assignedAgentId ? "text-primary" : "text-muted-foreground"
               )}
             >
@@ -1285,12 +1286,12 @@ export function MessageThread({
       </div>
 
       {/* Explicit AI status & human takeover bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/95 px-3 py-2 text-xs sm:px-4">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/95 px-2.5 py-1.5 text-xs sm:px-4 sm:py-2">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <Badge
             variant="outline"
             className={cn(
-              "shrink-0 gap-1.5 font-medium",
+              "h-6 shrink-0 gap-1.5 whitespace-nowrap px-2 text-[11px] font-medium sm:h-auto sm:px-2.5 sm:text-xs",
               aiPaused
                 ? "border-rose-500/30 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-400"
                 : "border-emerald-500/30 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-400",
@@ -1323,7 +1324,7 @@ export function MessageThread({
           disabled={aiBusy}
           onClick={handleToggleAi}
           className={cn(
-            "h-7 shrink-0 gap-1.5 px-2.5 text-xs font-medium",
+            "h-6 shrink-0 gap-1 whitespace-nowrap px-2 text-[11px] font-medium sm:h-7 sm:gap-1.5 sm:px-2.5 sm:text-xs",
             aiPaused
               ? "border-emerald-500/40 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/15"
               : "border-rose-500/30 text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15",

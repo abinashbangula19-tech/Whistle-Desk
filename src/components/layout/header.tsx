@@ -61,41 +61,42 @@ export function Header({ onOpenSidebar, onOpenCopilot }: HeaderProps) {
     "U";
 
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-border bg-card/85 px-5 backdrop-blur-sm lg:px-8">
-      <div className="flex min-w-0 items-center gap-3">
-        {/* Hamburger — mobile only. 44×44 hit target per Apple HIG. */}
+    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border bg-card/85 px-3 backdrop-blur-sm sm:h-16 sm:gap-4 sm:px-5 lg:px-8">
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+        {/* Hamburger — mobile only. */}
         <button
           type="button"
           onClick={onOpenSidebar}
           aria-label={t("openMenu")}
-          className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground lg:hidden"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:h-10 sm:w-10 lg:hidden"
         >
           <Menu className="h-5 w-5" />
         </button>
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground lg:hidden">
+        <div className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground sm:flex lg:hidden">
           <WhistleMark className="h-3.5 w-3.5" />
         </div>
-        <h1 className="truncate font-display text-2xl font-normal tracking-normal text-foreground">
+        <h1 className="truncate font-display text-xl font-normal tracking-normal text-foreground sm:text-2xl">
           {t(titleKey as string)}
         </h1>
       </div>
 
-      <div className="flex items-center gap-1.5 sm:gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         {onOpenCopilot ? (
           <button
             type="button"
             onClick={onOpenCopilot}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-primary/25 bg-primary-soft px-3 text-xs font-medium text-primary transition-colors hover:bg-primary-soft-2 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-primary/25 bg-primary-soft px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary-soft-2 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none sm:px-3"
           >
-            <Building2 className="h-3.5 w-3.5" />
-            <span>{t("askCopilot")}</span>
+            <Building2 className="h-3.5 w-3.5 shrink-0" />
+            <span className="sm:hidden">{t("copilotShort")}</span>
+            <span className="hidden sm:inline">{t("askCopilot")}</span>
           </button>
         ) : null}
-        <ModeToggle />
+        <ModeToggle className="hidden sm:flex" />
 
         <DropdownMenu>
         <DropdownMenuTrigger
-          className="flex items-center gap-2 rounded-md px-1 py-1 transition-colors hover:bg-muted/70 focus:bg-muted/70 focus:outline-none data-popup-open:bg-muted/70 sm:gap-3 sm:pl-1 sm:pr-3"
+          className="flex shrink-0 items-center gap-2 rounded-md px-0.5 py-0.5 transition-colors hover:bg-muted/70 focus:bg-muted/70 focus:outline-none data-popup-open:bg-muted/70 sm:gap-3 sm:px-1 sm:py-1 sm:pr-3"
           aria-label={t("openAccountMenu")}
         >
           <Avatar className="size-8">

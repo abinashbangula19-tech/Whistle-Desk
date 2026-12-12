@@ -743,14 +743,14 @@ export default function JobsPage() {
         className="overflow-hidden rounded-xl border border-border bg-card"
       >
         <div className="grid grid-cols-2 lg:grid-cols-4">
-          <div className="border-r border-b border-border px-5 py-4 lg:border-b-0">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+          <div className="border-r border-b border-border px-3.5 py-3 sm:px-5 sm:py-4 lg:border-b-0">
+            <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground sm:text-[11px] sm:tracking-[0.12em]">
               Scheduled Visits
             </p>
             {loading && allJobs.length === 0 ? (
-              <Skeleton className="mt-2 h-9 w-16" />
+              <Skeleton className="mt-2 h-8 w-14 sm:h-9 sm:w-16" />
             ) : (
-              <p className="mt-1.5 font-display text-3xl font-normal tabular-nums text-foreground sm:text-4xl">
+              <p className="mt-1.5 font-display text-2xl font-normal tabular-nums text-foreground sm:text-3xl lg:text-4xl">
                 {ledger.scheduledCount}
               </p>
             )}
@@ -761,16 +761,16 @@ export default function JobsPage() {
             </p>
           </div>
 
-          <div className="border-b border-border px-5 py-4 lg:border-r lg:border-b-0">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+          <div className="border-b border-border px-3.5 py-3 sm:px-5 sm:py-4 lg:border-r lg:border-b-0">
+            <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground sm:text-[11px] sm:tracking-[0.12em]">
               Hot Leads
             </p>
             {loading && allJobs.length === 0 ? (
-              <Skeleton className="mt-2 h-9 w-16" />
+              <Skeleton className="mt-2 h-8 w-14 sm:h-9 sm:w-16" />
             ) : (
               <p
                 className={cn(
-                  'mt-1.5 font-display text-3xl font-normal tabular-nums sm:text-4xl',
+                  'mt-1.5 font-display text-2xl font-normal tabular-nums sm:text-3xl lg:text-4xl',
                   ledger.hotCount > 0 ? 'text-terracotta' : 'text-foreground',
                 )}
               >
@@ -782,11 +782,11 @@ export default function JobsPage() {
             </p>
           </div>
 
-          <div className="border-r border-border px-5 py-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+          <div className="border-r border-border px-3.5 py-3 sm:px-5 sm:py-4">
+            <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground sm:text-[11px] sm:tracking-[0.12em]">
               Active Inventory
             </p>
-            <p className="mt-1.5 font-display text-3xl font-normal tabular-nums text-foreground sm:text-4xl">
+            <p className="mt-1.5 font-display text-2xl font-normal tabular-nums text-foreground sm:text-3xl lg:text-4xl">
               {ledger.activeListings}
             </p>
             <p className="mt-1 truncate text-xs tabular-nums text-muted-foreground">
@@ -794,14 +794,14 @@ export default function JobsPage() {
             </p>
           </div>
 
-          <div className="px-5 py-4">
-            <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+          <div className="px-3.5 py-3 sm:px-5 sm:py-4">
+            <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground sm:text-[11px] sm:tracking-[0.12em]">
               Pipeline Value
             </p>
             {loading && allJobs.length === 0 ? (
-              <Skeleton className="mt-2 h-9 w-24" />
+              <Skeleton className="mt-2 h-8 w-20 sm:h-9 sm:w-24" />
             ) : (
-              <p className="mt-1.5 font-display text-3xl font-normal tabular-nums text-foreground sm:text-4xl">
+              <p className="mt-1.5 font-display text-2xl font-normal tabular-nums text-foreground sm:text-3xl lg:text-4xl">
                 {ledger.pipelineLabel}
               </p>
             )}
@@ -814,15 +814,15 @@ export default function JobsPage() {
 
       {/* Filter Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
             {RANGE_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
                 onClick={() => setRange(opt.value)}
                 className={cn(
-                  'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                  'whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3',
                   range === opt.value
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -833,14 +833,14 @@ export default function JobsPage() {
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
+          <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
             {TEMP_FILTERS.map((opt) => (
               <button
                 key={opt.value || 'all'}
                 type="button"
                 onClick={() => setTempFilter(opt.value)}
                 className={cn(
-                  'rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
+                  'whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors',
                   tempFilter === opt.value
                     ? opt.value === 'hot'
                       ? 'bg-terracotta-soft text-terracotta'
@@ -928,15 +928,15 @@ export default function JobsPage() {
             return (
               <article
                 key={job.id}
-                className="group/card grid grid-cols-1 gap-4 p-4 transition-colors hover:bg-muted/25 sm:p-5 lg:grid-cols-[minmax(280px,1.35fr)_minmax(210px,1fr)_minmax(230px,1fr)_auto] lg:items-center lg:gap-6"
+                className="group/card grid grid-cols-1 gap-4 p-3.5 transition-colors hover:bg-muted/25 sm:p-5 lg:grid-cols-[minmax(280px,1.35fr)_minmax(210px,1fr)_minmax(230px,1fr)_auto] lg:items-center lg:gap-6"
               >
                 {/* Column 1: 4:3 Property Thumbnail & Listing Hierarchy */}
-                <div className="flex min-w-0 items-start gap-3.5">
+                <div className="flex min-w-0 items-start gap-3">
                   <PropertyThumbnail
                     src={job.catalog?.thumbnail_url}
                     alt={job.catalog?.name || 'Property thumbnail'}
                     aspect="4/3"
-                    className="w-24 shrink-0 rounded-lg border border-border/80 sm:w-28"
+                    className="w-20 shrink-0 rounded-lg border border-border/80 sm:w-28"
                   />
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">

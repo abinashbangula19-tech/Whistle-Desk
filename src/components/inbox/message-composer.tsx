@@ -150,13 +150,22 @@ export function MessageComposer({
   // is the only way to send — there's no practical Shift+Enter on a phone,
   // so intercepting Enter there blocks multi-line messages.
   const [enterSends, setEnterSends] = useState(false);
+  const [showDesktopPlaceholder, setShowDesktopPlaceholder] = useState(false);
   useEffect(() => {
     if (typeof window === "undefined" || !window.matchMedia) return;
-    const mq = window.matchMedia("(pointer: fine)");
-    const apply = () => setEnterSends(mq.matches);
+    const mqPointer = window.matchMedia("(pointer: fine)");
+    const mqDesktop = window.matchMedia("(min-width: 640px) and (pointer: fine)");
+    const apply = () => {
+      setEnterSends(mqPointer.matches);
+      setShowDesktopPlaceholder(mqDesktop.matches);
+    };
     apply();
-    mq.addEventListener?.("change", apply);
-    return () => mq.removeEventListener?.("change", apply);
+    mqPointer.addEventListener?.("change", apply);
+    mqDesktop.addEventListener?.("change", apply);
+    return () => {
+      mqPointer.removeEventListener?.("change", apply);
+      mqDesktop.removeEventListener?.("change", apply);
+    };
   }, []);
 
   // Interactive-message builder dialog + quick-reply picker.
@@ -227,8 +236,10 @@ export function MessageComposer({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
-    // Max 4 lines (~96px)
-    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+    // Max 4 lines (~96px); hide inner scrollbar until content exceeds 4 lines.
+    const nextHeight = Math.min(el.scrollHeight, 96);
+    el.style.height = `${nextHeight}px`;
+    el.style.overflowY = el.scrollHeight > 96 ? "auto" : "hidden";
   }, []);
 
   const handleSend = useCallback(async () => {
@@ -241,6 +252,7 @@ export function MessageComposer({
       setText("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
+        textareaRef.current.style.overflowY = "hidden";
       }
     } finally {
       setSending(false);
@@ -505,7 +517,7 @@ export function MessageComposer({
   // ---- Render --------------------------------------------------------
 
   return (
-    <div className="sticky bottom-0 z-10 shrink-0 border-t border-border bg-card p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div className="sticky bottom-0 z-10 shrink-0 border-t border-border bg-card px-2 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:p-3 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
@@ -598,11 +610,10 @@ export function MessageComposer({
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-end gap-2">
-          {/* Action buttons. On mobile this group wraps to its own row
-              below the textarea (basis-full + order-2) so the input gets
-              the full width; on sm+ it sits inline before the textarea. */}
-          <div className="order-2 flex basis-full items-end gap-2 sm:order-1 sm:basis-auto">
+        <div className="flex flex-nowrap items-end gap-1.5 sm:gap-2">
+          {/* Inline action buttons on the left, matching WhatsApp layout
+              without wrapping onto a second row. */}
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           {/* Attach menu — photo / video / document / voice. */}
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -614,7 +625,7 @@ export function MessageComposer({
                     ? undefined
                     : t("attachMedia")
               }
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 sm:w-9"
             >
               {busy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -654,7 +665,7 @@ export function MessageComposer({
                     ? undefined
                     : t("moreActions")
               }
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 sm:w-9"
             >
               <Plus className="h-4 w-4" />
             </DropdownMenuTrigger>
@@ -676,7 +687,7 @@ export function MessageComposer({
             canAct={!readOnly}
             gateReason={tGate("reasons.sendMessages")}
             title={readOnly ? undefined : t("sendTemplate")}
-            className="h-9 w-9 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+            className="h-9 w-8 shrink-0 p-0 text-muted-foreground hover:text-foreground sm:w-9"
             onClick={onOpenTemplates}
           >
             <LayoutTemplate className="h-4 w-4" />
@@ -693,7 +704,9 @@ export function MessageComposer({
                 ? t("readOnlyPlaceholder")
                 : sessionExpired
                   ? t("sessionExpiredPlaceholder")
-                  : t("typeMessagePlaceholder")
+                  : showDesktopPlaceholder
+                    ? t("typeMessagePlaceholder")
+                    : t("typeMessagePlaceholderMobile")
             }
             disabled={sessionExpired || readOnly}
             rows={1}
@@ -702,7 +715,7 @@ export function MessageComposer({
             // The placeholder text also surfaces the read-only state.
             title={readOnly ? t("readOnlyTitle") : undefined}
             className={cn(
-              "order-1 min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-2",
+              "min-h-[38px] max-h-24 min-w-0 flex-1 resize-none overflow-hidden rounded-2xl border border-border bg-muted px-3 py-2 text-sm leading-5 text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:rounded-xl sm:px-3.5",
               (sessionExpired || readOnly) && "cursor-not-allowed opacity-50"
             )}
           />
@@ -713,7 +726,7 @@ export function MessageComposer({
             gateReason={tGate("reasons.sendMessages")}
             disabled={!text.trim() || sessionExpired || sending}
             onClick={handleSend}
-            className="order-1 h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
+            className="h-9 w-9 shrink-0 rounded-full bg-primary p-0 text-primary-foreground transition-colors hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60 sm:rounded-md"
           >
             <Send className="h-4 w-4" />
           </GatedButton>

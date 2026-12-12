@@ -1,8 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CheckCircle2,
+  ChevronDown,
   ExternalLink,
+  ImagePlus,
   Loader2,
   MapPin,
   Pencil,
@@ -11,7 +14,9 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Upload,
   Video,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -39,12 +44,56 @@ import {
   PROPERTY_TYPE_LABELS,
 } from '@/lib/real-estate/format';
 import {
+  validatePropertyMediaUpload,
+  type PropertyMediaKind,
+} from '@/lib/real-estate/property-media';
+import {
   isValidHttpsUrl,
   isValidThumbnailUrl,
   PROPERTY_TYPES,
 } from '@/lib/real-estate/validation';
 import { cn } from '@/lib/utils';
 import type { CatalogItem, ListingType, PropertyType } from '@/types';
+
+function uploadPropertyMediaWithProgress(
+  file: File,
+  kind: PropertyMediaKind,
+  onProgress: (pct: number) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/properties/upload');
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        onProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      let body: { url?: string; error?: string } = {};
+      try {
+        body = JSON.parse(xhr.responseText || '{}') as {
+          url?: string;
+          error?: string;
+        };
+      } catch {
+        // ignore non-JSON body
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && typeof body.url === 'string') {
+        onProgress(100);
+        resolve(body.url);
+      } else {
+        reject(new Error(body.error || 'Upload failed. Please try again.'));
+      }
+    };
+    xhr.onerror = () => {
+      reject(new Error('Network error during upload. Please try again.'));
+    };
+    const form = new FormData();
+    form.append('file', file);
+    form.append('kind', kind);
+    xhr.send(form);
+  });
+}
 
 type ListingFilter = 'all' | ListingType;
 
@@ -89,6 +138,26 @@ export default function PropertiesPage() {
   const [locationLng, setLocationLng] = useState('');
   const [isActive, setIsActive] = useState(true);
 
+  // Media upload & Google Maps share link resolution state
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const mapResolveSeqRef = useRef(0);
+  const lastResolvedInputRef = useRef('');
+
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoProgress, setPhotoProgress] = useState<number | null>(null);
+  const [photoUploadError, setPhotoUploadError] = useState<string | null>(null);
+  const [showPhotoUrlFallback, setShowPhotoUrlFallback] = useState(false);
+
+  const [uploadingVideo, setUploadingVideo] = useState(false);
+  const [videoProgress, setVideoProgress] = useState<number | null>(null);
+  const [videoUploadError, setVideoUploadError] = useState<string | null>(null);
+  const [showVideoUrlFallback, setShowVideoUrlFallback] = useState(false);
+
+  const [resolvingMap, setResolvingMap] = useState(false);
+  const [mapResolveError, setMapResolveError] = useState<string | null>(null);
+  const [showManualCoords, setShowManualCoords] = useState(false);
+
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     try {
@@ -110,6 +179,22 @@ export default function PropertiesPage() {
     void loadCatalog();
   }, [loadCatalog]);
 
+  const resetUploadAndMapHelpers = () => {
+    mapResolveSeqRef.current += 1;
+    lastResolvedInputRef.current = '';
+    setUploadingPhoto(false);
+    setPhotoProgress(null);
+    setPhotoUploadError(null);
+    setShowPhotoUrlFallback(false);
+    setUploadingVideo(false);
+    setVideoProgress(null);
+    setVideoUploadError(null);
+    setShowVideoUrlFallback(false);
+    setResolvingMap(false);
+    setMapResolveError(null);
+    setShowManualCoords(false);
+  };
+
   const openCreateDrawer = () => {
     setEditingItem(null);
     setFormError(null);
@@ -128,6 +213,7 @@ export default function PropertiesPage() {
     setLocationLat('');
     setLocationLng('');
     setIsActive(true);
+    resetUploadAndMapHelpers();
     setDrawerOpen(true);
   };
 
@@ -149,8 +235,140 @@ export default function PropertiesPage() {
     setLocationLat(item.location_lat != null ? String(item.location_lat) : '');
     setLocationLng(item.location_lng != null ? String(item.location_lng) : '');
     setIsActive(item.is_active);
+    resetUploadAndMapHelpers();
+    lastResolvedInputRef.current =
+      item.google_maps_url &&
+      item.location_lat != null &&
+      item.location_lng != null
+        ? item.google_maps_url.trim()
+        : '';
     setDrawerOpen(true);
   };
+
+  const handleMediaFileSelected = async (
+    kind: PropertyMediaKind,
+    file: File | undefined,
+  ) => {
+    if (!file) return;
+    const isImage = kind === 'image';
+    if (isImage) {
+      setPhotoUploadError(null);
+    } else {
+      setVideoUploadError(null);
+    }
+
+    const check = validatePropertyMediaUpload({
+      kind,
+      mimeType: file.type,
+      size: file.size,
+    });
+    if (!check.ok) {
+      if (isImage) {
+        setPhotoUploadError(check.error);
+      } else {
+        setVideoUploadError(check.error);
+      }
+      return;
+    }
+
+    if (isImage) {
+      setUploadingPhoto(true);
+      setPhotoProgress(0);
+    } else {
+      setUploadingVideo(true);
+      setVideoProgress(0);
+    }
+
+    try {
+      const uploadedUrl = await uploadPropertyMediaWithProgress(
+        file,
+        kind,
+        (pct) => {
+          if (isImage) setPhotoProgress(pct);
+          else setVideoProgress(pct);
+        },
+      );
+      if (isImage) {
+        setThumbnailUrl(uploadedUrl);
+        toast.success('Photo uploaded');
+      } else {
+        setVideoUrl(uploadedUrl);
+        toast.success('Walkthrough video uploaded');
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      if (isImage) setPhotoUploadError(msg);
+      else setVideoUploadError(msg);
+    } finally {
+      if (isImage) {
+        setUploadingPhoto(false);
+        setPhotoProgress(null);
+      } else {
+        setUploadingVideo(false);
+        setVideoProgress(null);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const trimmed = googleMapsUrl.trim();
+    if (!trimmed) {
+      setResolvingMap(false);
+      setMapResolveError(null);
+      lastResolvedInputRef.current = '';
+      return;
+    }
+    if (trimmed === lastResolvedInputRef.current) return;
+    if (!isValidHttpsUrl(trimmed)) return;
+
+    const seq = ++mapResolveSeqRef.current;
+    const timer = window.setTimeout(async () => {
+      setResolvingMap(true);
+      setMapResolveError(null);
+      try {
+        const res = await fetch('/api/properties/resolve-map', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: trimmed }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (mapResolveSeqRef.current !== seq) return;
+        if (!res.ok) {
+          setMapResolveError(
+            data?.error ?? 'Could not read coordinates from this Maps link.',
+          );
+          return;
+        }
+        if (
+          typeof data.location_lat === 'number' &&
+          typeof data.location_lng === 'number'
+        ) {
+          setLocationLat(String(data.location_lat));
+          setLocationLng(String(data.location_lng));
+          const canonicalUrl =
+            typeof data.resolved_url === 'string' && data.resolved_url
+              ? data.resolved_url
+              : trimmed;
+          lastResolvedInputRef.current = trimmed;
+          if (canonicalUrl !== trimmed) {
+            lastResolvedInputRef.current = canonicalUrl;
+            setGoogleMapsUrl(canonicalUrl);
+          }
+          setMapResolveError(null);
+        }
+      } catch {
+        if (mapResolveSeqRef.current !== seq) return;
+        setMapResolveError('Network error resolving Google Maps link.');
+      } finally {
+        if (mapResolveSeqRef.current === seq) {
+          setResolvingMap(false);
+        }
+      }
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [drawerOpen, googleMapsUrl]);
 
   const handleSaveProperty = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -370,7 +588,7 @@ export default function PropertiesPage() {
           </h2>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           <Button
             type="button"
             variant="outline"
@@ -398,15 +616,15 @@ export default function PropertiesPage() {
 
       {/* Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-lg border border-border bg-card p-1">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-card p-1">
             {LISTING_FILTERS.map((opt) => (
               <button
                 key={opt.value}
                 type="button"
                 onClick={() => setListingFilter(opt.value)}
                 className={cn(
-                  'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                  'whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:px-3',
                   listingFilter === opt.value
                     ? 'bg-primary text-primary-foreground'
                     : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -422,7 +640,7 @@ export default function PropertiesPage() {
             onClick={() => setActiveOnly((prev) => !prev)}
             aria-pressed={activeOnly}
             className={cn(
-              'h-9 rounded-lg border px-3 text-xs font-medium transition-colors',
+              'h-9 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors',
               activeOnly
                 ? 'border-primary/35 bg-primary-soft text-primary'
                 : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -677,9 +895,9 @@ export default function PropertiesPage() {
       <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
         <SheetContent
           side="right"
-          className="flex w-full flex-col gap-0 p-0 sm:max-w-lg"
+          className="flex flex-col gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg"
         >
-          <SheetHeader className="border-b border-border px-6 py-5">
+          <SheetHeader className="border-b border-border px-4 py-4 pr-12 sm:px-6 sm:py-5">
             <SheetTitle className="font-display text-2xl font-normal">
               {editingItem ? 'Edit Property' : 'Add Property Listing'}
             </SheetTitle>
@@ -693,7 +911,7 @@ export default function PropertiesPage() {
             onSubmit={handleSaveProperty}
             className="flex flex-1 flex-col overflow-hidden"
           >
-            <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
               {formError ? (
                 <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
                   {formError}
@@ -815,74 +1033,374 @@ export default function PropertiesPage() {
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="prop-thumbnail">Cover Photo URL</Label>
-                <Input
-                  id="prop-thumbnail"
-                  placeholder="https://images.unsplash.com/photo-..."
-                  value={thumbnailUrl}
-                  onChange={(e) => setThumbnailUrl(e.target.value)}
+              {/* Cover Photo Picker */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Cover Photo</Label>
+                  <button
+                    type="button"
+                    onClick={() => setShowPhotoUrlFallback((prev) => !prev)}
+                    className="text-[11px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    {showPhotoUrlFallback ? 'Hide URL input' : 'or paste URL'}
+                  </button>
+                </div>
+
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  aria-label="Upload cover photo file"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleMediaFileSelected('image', file);
+                  }}
                 />
+
                 {thumbnailUrl.trim() ? (
-                  <PropertyThumbnail
-                    src={thumbnailUrl}
-                    alt="Property cover preview"
-                    aspect="16/10"
-                    className="mt-2 w-full rounded-lg border border-border"
-                  />
+                  <div className="space-y-2">
+                    <PropertyThumbnail
+                      src={thumbnailUrl}
+                      alt="Property cover preview"
+                      aspect="16/10"
+                      className="w-full rounded-lg border border-border"
+                    />
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={uploadingPhoto || saving}
+                        onClick={() => photoInputRef.current?.click()}
+                      >
+                        <Upload className="mr-1.5 h-3.5 w-3.5" />
+                        Replace Photo
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={uploadingPhoto || saving}
+                        onClick={() => {
+                          setThumbnailUrl('');
+                          setPhotoUploadError(null);
+                        }}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <X className="mr-1 h-3.5 w-3.5" />
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto || saving}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="flex w-full items-center justify-between gap-2.5 rounded-lg border border-dashed border-border bg-muted/25 px-3 py-3 text-left transition-colors hover:border-primary/50 hover:bg-muted/45 disabled:opacity-60 sm:px-4"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-card text-primary">
+                        <ImagePlus className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground">
+                          Upload Photo
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          JPG, PNG, or WebP · max 5 MB
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 whitespace-nowrap rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground">
+                      Choose file
+                    </span>
+                  </button>
+                )}
+
+                {uploadingPhoto ? (
+                  <div className="space-y-1" role="status" aria-live="polite">
+                    <div className="flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
+                      <span>Uploading photo...</span>
+                      <span>{photoProgress ?? 0}%</span>
+                    </div>
+                    <progress
+                      max={100}
+                      value={photoProgress ?? 0}
+                      aria-label="Cover photo upload progress"
+                      className="h-1.5 w-full accent-primary"
+                    />
+                  </div>
+                ) : null}
+
+                {photoUploadError ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    {photoUploadError}
+                  </p>
+                ) : null}
+
+                {showPhotoUrlFallback ? (
+                  <div className="space-y-1 pt-1">
+                    <Label htmlFor="prop-thumbnail" className="text-xs">
+                      Cover Photo URL (optional fallback)
+                    </Label>
+                    <Input
+                      id="prop-thumbnail"
+                      placeholder="https://images.unsplash.com/photo-..."
+                      value={thumbnailUrl}
+                      onChange={(e) => setThumbnailUrl(e.target.value)}
+                    />
+                  </div>
                 ) : null}
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="prop-video">Walkthrough Video URL (MP4)</Label>
-                <Input
-                  id="prop-video"
-                  placeholder="https://.../walkthrough.mp4"
-                  value={videoUrl}
-                  onChange={(e) => setVideoUrl(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="prop-maps-url">Google Maps URL</Label>
-                <Input
-                  id="prop-maps-url"
-                  placeholder="https://maps.google.com/?q=22.2275,84.8202"
-                  value={googleMapsUrl}
-                  onChange={(e) => setGoogleMapsUrl(e.target.value)}
-                />
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label htmlFor="prop-lat">Map Latitude</Label>
-                  <Input
-                    id="prop-lat"
-                    type="number"
-                    step="any"
-                    min={-90}
-                    max={90}
-                    placeholder="22.2275"
-                    value={locationLat}
-                    onChange={(e) => setLocationLat(e.target.value)}
-                    className="tabular-nums"
-                  />
+              {/* Walkthrough Video Picker */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>Walkthrough Video</Label>
+                  <button
+                    type="button"
+                    onClick={() => setShowVideoUrlFallback((prev) => !prev)}
+                    className="text-[11px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    {showVideoUrlFallback ? 'Hide URL input' : 'or paste URL'}
+                  </button>
                 </div>
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="prop-lng">Map Longitude</Label>
-                  <Input
-                    id="prop-lng"
-                    type="number"
-                    step="any"
-                    min={-180}
-                    max={180}
-                    placeholder="84.8202"
-                    value={locationLng}
-                    onChange={(e) => setLocationLng(e.target.value)}
-                    className="tabular-nums"
-                  />
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/mp4"
+                  className="sr-only"
+                  aria-label="Upload walkthrough video file"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handleMediaFileSelected('video', file);
+                  }}
+                />
+
+                {videoUrl.trim() && isValidHttpsUrl(videoUrl) ? (
+                  <div className="space-y-2">
+                    <video
+                      src={videoUrl.trim()}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="aspect-video w-full rounded-lg border border-border bg-black/90 object-contain"
+                    />
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={uploadingVideo || saving}
+                        onClick={() => videoInputRef.current?.click()}
+                      >
+                        <Upload className="mr-1.5 h-3.5 w-3.5" />
+                        Replace Video
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={uploadingVideo || saving}
+                        onClick={() => {
+                          setVideoUrl('');
+                          setVideoUploadError(null);
+                        }}
+                        className="text-muted-foreground hover:text-destructive"
+                      >
+                        <X className="mr-1 h-3.5 w-3.5" />
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={uploadingVideo || saving}
+                    onClick={() => videoInputRef.current?.click()}
+                    className="flex w-full items-center justify-between gap-2.5 rounded-lg border border-dashed border-border bg-muted/25 px-3 py-3 text-left transition-colors hover:border-primary/50 hover:bg-muted/45 disabled:opacity-60 sm:px-4"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-card text-primary">
+                        <Video className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground">
+                          Upload Video (MP4, max 16 MB)
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Sent directly on WhatsApp when buyers ask for a tour
+                        </p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 whitespace-nowrap rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground">
+                      Choose file
+                    </span>
+                  </button>
+                )}
+
+                {uploadingVideo ? (
+                  <div className="space-y-1" role="status" aria-live="polite">
+                    <div className="flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
+                      <span>Uploading video...</span>
+                      <span>{videoProgress ?? 0}%</span>
+                    </div>
+                    <progress
+                      max={100}
+                      value={videoProgress ?? 0}
+                      aria-label="Walkthrough video upload progress"
+                      className="h-1.5 w-full accent-primary"
+                    />
+                  </div>
+                ) : null}
+
+                {videoUploadError ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    {videoUploadError}
+                  </p>
+                ) : null}
+
+                {showVideoUrlFallback ? (
+                  <div className="space-y-1 pt-1">
+                    <Label htmlFor="prop-video" className="text-xs">
+                      Walkthrough Video URL (optional fallback)
+                    </Label>
+                    <Input
+                      id="prop-video"
+                      placeholder="https://.../walkthrough.mp4"
+                      value={videoUrl}
+                      onChange={(e) => setVideoUrl(e.target.value)}
+                    />
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Google Maps Share Link + Auto Coordinates */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="prop-maps-url">
+                    Paste Google Maps Share Link
+                  </Label>
+                  <button
+                    type="button"
+                    onClick={() => setShowManualCoords((prev) => !prev)}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                  >
+                    <span>Manual coordinates</span>
+                    <ChevronDown
+                      className={cn(
+                        'h-3 w-3 transition-transform',
+                        showManualCoords && 'rotate-180',
+                      )}
+                    />
+                  </button>
                 </div>
+
+                <div className="relative">
+                  <Input
+                    id="prop-maps-url"
+                    placeholder="https://maps.app.goo.gl/... or Google Maps URL"
+                    value={googleMapsUrl}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setGoogleMapsUrl(val);
+                      if (!val.trim()) {
+                        setLocationLat('');
+                        setLocationLng('');
+                        setMapResolveError(null);
+                      }
+                    }}
+                    className={cn(resolvingMap && 'pr-8')}
+                  />
+                  {resolvingMap ? (
+                    <Loader2 className="pointer-events-none absolute top-1/2 right-2.5 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+                  ) : null}
+                </div>
+
+                {locationLat.trim() &&
+                locationLng.trim() &&
+                Number.isFinite(Number(locationLat)) &&
+                Number.isFinite(Number(locationLng)) &&
+                Number(locationLat) >= -90 &&
+                Number(locationLat) <= 90 &&
+                Number(locationLng) >= -180 &&
+                Number(locationLng) <= 180 ? (
+                  <div
+                    className="flex items-center justify-between gap-2 rounded-md border border-primary/25 bg-primary-soft px-3 py-1.5 text-xs text-primary"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5 font-medium tabular-nums">
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        Location pinned ({Number(locationLat).toFixed(4)},{' '}
+                        {Number(locationLng).toFixed(4)})
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGoogleMapsUrl('');
+                        setLocationLat('');
+                        setLocationLng('');
+                        setMapResolveError(null);
+                        lastResolvedInputRef.current = '';
+                      }}
+                      className="shrink-0 text-[11px] font-medium text-primary/80 hover:text-primary hover:underline"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                ) : null}
+
+                {mapResolveError ? (
+                  <p className="text-xs text-destructive" role="alert">
+                    {mapResolveError}
+                  </p>
+                ) : null}
+
+                {showManualCoords ? (
+                  <div className="grid gap-3 rounded-lg border border-border bg-muted/25 p-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prop-lat" className="text-xs">
+                        Latitude
+                      </Label>
+                      <Input
+                        id="prop-lat"
+                        type="number"
+                        step="any"
+                        min={-90}
+                        max={90}
+                        placeholder="22.2275"
+                        value={locationLat}
+                        onChange={(e) => setLocationLat(e.target.value)}
+                        className="tabular-nums"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="prop-lng" className="text-xs">
+                        Longitude
+                      </Label>
+                      <Input
+                        id="prop-lng"
+                        type="number"
+                        step="any"
+                        min={-180}
+                        max={180}
+                        placeholder="84.8202"
+                        value={locationLng}
+                        onChange={(e) => setLocationLng(e.target.value)}
+                        className="tabular-nums"
+                      />
+                    </div>
+                  </div>
+                ) : null}
               </div>
 
               <div className="space-y-1.5">
@@ -913,16 +1431,19 @@ export default function PropertiesPage() {
               </div>
             </div>
 
-            <SheetFooter className="flex-row justify-end gap-2 border-t border-border px-6 py-4">
+            <SheetFooter className="flex-row justify-end gap-2 border-t border-border px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setDrawerOpen(false)}
-                disabled={saving}
+                disabled={saving || uploadingPhoto || uploadingVideo}
               >
                 Cancel
               </Button>
-              <Button type="submit" disabled={saving}>
+              <Button
+                type="submit"
+                disabled={saving || uploadingPhoto || uploadingVideo}
+              >
                 {saving ? (
                   <>
                     <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
